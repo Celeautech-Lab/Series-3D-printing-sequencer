@@ -221,7 +221,9 @@ class MetricTile(QFrame):
 
     def set_value(self, text: str, detail: str | None = None) -> None:
         self.value.setText(text)
-        self.detail.setText(detail or "")
+        # Keep "25 €/kg" on one line: no break inside a number + unit.
+        shown = (detail or "").replace(" €", "\u00a0€").replace("€/kg", "€/\u2060kg")
+        self.detail.setText(shown)
         self.detail.setVisible(bool(detail))
         self._fit()
 

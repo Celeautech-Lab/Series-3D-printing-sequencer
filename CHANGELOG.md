@@ -26,9 +26,12 @@
 - `settings.json` moves to the per-user configuration folder of the OS (it was written beside the executable, which fails inside a macOS `.app` or `Program Files`). A 1.x file is read once as a fallback.
 - Transition presets, theme, generation options and the filament price are stored in the same file. No network access, no telemetry.
 
+### Tests
+- Test campaign: `tools/make_test_campaign.py` builds 31 source folders, one per error or warning, with the expected messages; `tests/test_campaign.py` checks them on the core and the command line, `tools/ui_campaign.py` in the real interface off screen (messages, dialogs, layout, generation, resume), with a screenshot per scenario.
+
 ### Build
 - Runtime dependency: `PySide6-Essentials`. Build dependencies in `requirements-build.txt`.
-- Single CI workflow: tests, off-screen screenshots, Windows / Linux / macOS builds with a self-test of each binary. A release is created only for a pushed `v*` tag; the previous workflow could also publish a `manual-N` release from a manual run. Third-party actions are pinned to commit SHAs.
+- Single CI workflow: tests, UI test campaign, Windows / Linux / macOS builds with a self-test of each binary. A release is created only for a pushed `v*` tag; the previous workflow could also publish a `manual-N` release from a manual run. Third-party actions are pinned to commit SHAs.
 
 ## 1.0.0
 - First release (Tkinter interface).

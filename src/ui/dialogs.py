@@ -41,6 +41,30 @@ class Dialog(QDialog):
         col.addLayout(self.buttons)
         self._has_stretch = False
 
+    def _fit_height(self) -> None:
+        """Grow to the height the wrapped texts need at the current width.
+
+        Qt computes a window's minimum size without height-for-width, so a
+        dialog with wrapped labels can end up too short and its rows overlap.
+        """
+        layout = self.layout()
+        if layout is None:
+            return
+        needed = (layout.totalHeightForWidth(self.width()) if layout.hasHeightForWidth()
+                  else layout.totalMinimumSize().height())
+        if self.minimumHeight() != needed:
+            self.setMinimumHeight(needed)
+        if self.height() < needed:
+            self.resize(self.width(), needed)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._fit_height()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit_height()
+
     def add_button(self, key: str, text: str, variant: str = "outlined",
                    icon_name: str | None = None, default: bool = False,
                    left: bool = False, closes: bool = True,

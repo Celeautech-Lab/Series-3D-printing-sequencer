@@ -77,7 +77,11 @@ A graphical desktop session is required. On a minimal Linux installation, Qt may
 
 The **Save series** button (Ctrl+S / Cmd+S on the Sequence page) creates or overwrites `serie.csv` in the selected folder. If no folder is selected, it asks for a destination folder.
 
-The interface follows the CeleauTech design system shared with CeleauCloud: black and white, light or dark. The **Settings** page selects *System*, *Light* or *Dark*.
+The interface follows the CeleauTech design system shared with CeleauCloud: black and white, light or dark. The **Settings** page selects *System*, *Light* or *Dark*; below about 960 px wide, the navigation rail shows icons only.
+
+| Dark theme | Narrow window |
+| --- | --- |
+| ![Dark theme](media/print-sequence-dark.png) | ![Narrow window](media/print-sequence-compact.png) |
 
 ## How composition works
 
@@ -322,7 +326,16 @@ python build_exe.py
 
 `--asset NAME` overrides the output name. Build on the target operating system; this is not a cross-compilation procedure. The script removes previous `build/` and `dist/` directories before building. In CI each binary is started with `--self-test` (window built off screen, then closed) to check that Qt and the assets load. A build completing is not a hardware-safety or cross-platform compatibility test.
 
-`python tools/screenshots.py OUTPUT_DIR` renders every page off screen in light and dark mode with sample files (used by CI and for the images of this README).
+## Test campaign
+
+`python tools/make_test_campaign.py OUTPUT_DIR` writes a folder of 31 scenarios, one subfolder per problem the application must report: every tag error, `serie.csv` files listing missing or invalid parts, the 14 `serie.csv` format errors, every compatibility warning (alone, then all together), unused incompatible files, missing slicer estimates, a folder without G-code, and a clean reference series. Each subfolder has an `EXPECTED.md` with what must appear; the files are synthetic and must not be printed.
+
+The same scenarios are checked automatically:
+
+- `python -m unittest discover -s tests` — loading, validation, compatibility, estimates and command-line exit codes (no display needed);
+- `python tools/ui_campaign.py OUTPUT_DIR [--media media]` — each folder is opened in the real interface off screen; badges, validation report, warnings, print order, table columns, tiles, error dialogs, layout (no overlapping or truncated element) and end-to-end generation (including a resume) are compared with the expectations. It writes a screenshot per scenario and `campaign-report.md`; `--media` renders the images of this README.
+
+CI runs both on every push; the report appears in the run summary and the campaign folder is kept as the `test-campaign-folder` artifact.
 
 ## License
 

@@ -12,10 +12,7 @@ from ui.dialogs import Dialog
 from ui.widgets import IconLabel, MetricTile, Stepper, SwitchRow, label
 
 
-def cost_text(grams: float | None, price_per_kg: float | None) -> str | None:
-    if grams is None or not price_per_kg:
-        return None
-    return f"≈ {grams / 1000 * price_per_kg:.2f} € at {price_per_kg:g} €/kg"
+cost_text = gcode_meta.format_cost
 
 
 class GenerateDialog(Dialog):
@@ -96,8 +93,8 @@ class GenerateDialog(Dialog):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(content)
-        scroll.setMaximumHeight(220)
-        scroll.setMinimumHeight(min(220, 74 * len(warnings)))
+        # Fixed height: up to ~3 warnings visible, the rest scrolls.
+        scroll.setFixedHeight(min(230, 80 * len(warnings)))
         return scroll
 
     def _refresh(self, *_args) -> None:

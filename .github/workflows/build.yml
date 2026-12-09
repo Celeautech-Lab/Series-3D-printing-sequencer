@@ -25,7 +25,7 @@ env:
 
 jobs:
   checks:
-    name: Tests & screenshots
+    name: Tests & UI campaign
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -42,16 +42,32 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - name: Unit tests
         run: python -m unittest discover -s tests -v
-      - name: Off-screen screenshots
+      - name: UI test campaign (off screen)
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python tools/screenshots.py screenshots
+        run: |
+          python tools/ui_campaign.py campaign-output --media campaign-output/media
+      - name: Campaign report
+        if: always()
+        run: |
+          if [ -f campaign-output/campaign-report.md ]; then
+            sed -n '1,60p' campaign-output/campaign-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Test campaign folder
+        run: python tools/make_test_campaign.py test-campaign
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
         with:
-          name: screenshots
-          path: screenshots/*.png
+          name: ui-test-campaign
+          path: campaign-output/
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-campaign-folder
+          path: test-campaign/
+          if-no-files-found: error
+          retention-days: 30
 
   build:
     name: Build ${{ matrix.label }}

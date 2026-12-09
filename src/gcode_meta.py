@@ -288,8 +288,9 @@ def check_compatibility(metas: list[FileMeta], transition: str) -> list[CompatWa
         if unsafe:
             warnings.append(CompatWarning(
                 "Absolute extrusion without E reset",
-                f"{', '.join(unsafe)} use absolute extrusion (M82) and the body does not "
-                "start with G92 E0. After the first part, the extruder would move by the "
+                f"{', '.join(unsafe)} {'uses' if len(unsafe) == 1 else 'use'} absolute "
+                f"extrusion (M82) and {'its body does' if len(unsafe) == 1 else 'their bodies do'} "
+                "not start with G92 E0. After the first part, the extruder would move by the "
                 "difference between the last E of the previous part and the first E of "
                 "the next one. Add G92 E0 to the transition."))
     return warnings
@@ -318,6 +319,13 @@ def format_mass(grams: float | None) -> str:
     if grams >= 1000:
         return f"{grams / 1000:.2f} kg"
     return f"{grams:.0f} g" if grams >= 10 else f"{grams:.1f} g"
+
+
+def format_cost(grams: float | None, price_per_kg: float | None) -> str | None:
+    """Approximate material cost, or None when the weight or the price is unknown."""
+    if grams is None or not price_per_kg:
+        return None
+    return f"≈ {grams / 1000 * price_per_kg:.2f} € at {price_per_kg:g} €/kg"
 
 
 @dataclass

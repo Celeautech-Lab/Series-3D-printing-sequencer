@@ -173,6 +173,8 @@ class TransitionPage(QWidget):
     def _rebuild_chips(self) -> None:
         for chip in self._chips.values():
             self.chip_group.removeButton(chip)
+            self.chips_row.removeWidget(chip)
+            chip.hide()  # deleteLater only runs on the next event loop turn
             chip.deleteLater()
         self._chips = {}
         for name, _ in self.presets:
