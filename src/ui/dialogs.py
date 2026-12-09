@@ -98,7 +98,7 @@ class ValidationReportDialog(Dialog):
                  csv_errors: list[tuple[str, list[str]]]):
         total = len(issues) + sum(len(items) for _, items in csv_errors)
         super().__init__(parent, "Validation report", "warning", width=560)
-        self.resize(600, 520)
+        self.resize(580, 440)
         self.body.addWidget(label(
             f"{total} problem(s) found. Excluded files are not loaded in the print order.",
             "Muted", wrap=True))

@@ -101,6 +101,7 @@ def stylesheet(t: Tokens) -> str:
     return f"""
 * {{ outline: 0; }}
 QWidget {{ color: {t.fg}; background: {t.bg}; font-size: 13px; }}
+QLabel {{ background: transparent; }}
 QToolTip {{ color: {t.bg}; background: {t.fg}; border: none; border-radius: 8px;
             padding: 4px 8px; font-size: 12px; }}
 
@@ -130,7 +131,7 @@ QPushButton#NavButton:checked {{ background: {t.fg}; color: {t.bg}; font-weight:
 #DialogTitle {{ font-size: 18px; font-weight: 700; }}
 #Strong {{ font-weight: 700; }}
 #Mono {{ color: {t.fg}; }}
-#Pill {{ border: 1px solid {t.fg}; border-radius: 11px; padding: 2px 10px;
+#Pill {{ border: 1px solid {t.fg}; border-radius: 12px; padding: 0 10px;
     font-size: 12px; font-weight: 700; }}
 #Pill[filled="true"] {{ background: {t.fg}; color: {t.bg}; }}
 #Issue {{ border-bottom: 1px solid {t.outline_variant}; }}

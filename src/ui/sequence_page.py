@@ -93,12 +93,12 @@ class SequencePage(QWidget):
         # ---- Cycles and totals
         summary = QHBoxLayout()
         summary.setSpacing(12)
-        cycles_card = Card("Cycles", "The print order is repeated this many times.")
+        cycles_card = Card("Cycles", "Repetitions of the print order.")
         self.cycles = Stepper(1, MAX_CYCLES, 1)
         self.cycles.valueChanged.connect(lambda _v: self._update_totals())
         cycles_card.body.addWidget(self.cycles, 0, Qt.AlignmentFlag.AlignLeft)
         summary.addWidget(cycles_card, 0)
-        self.per_cycle_tile = MetricTile("sequence", "Parts per cycle")
+        self.per_cycle_tile = MetricTile("sequence", "Per cycle")
         self.total_tile = MetricTile("check", "Total parts")
         self.files_tile = MetricTile("file", "Valid files")
         for tile in (self.per_cycle_tile, self.total_tile, self.files_tile):

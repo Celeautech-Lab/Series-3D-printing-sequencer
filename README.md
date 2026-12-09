@@ -1,6 +1,6 @@
 # Print Series Generator
 
-A Python/Tkinter desktop application for composing a repeatable 3D-printing series from tagged G-code files. It validates the body boundaries, lets you define an ordered plan with per-cycle occurrences, inserts a configurable inter-part transition, and exports one compiled G-code file.
+A Python desktop application (PySide6 / Qt) for composing a repeatable 3D-printing series from tagged G-code files. It validates the body boundaries, lets you define an ordered plan with per-cycle occurrences, inserts a configurable inter-part transition, and exports one compiled G-code file.
 
 > **Repository:** [Celeautech-Lab/Series-3D-printing-sequencer](https://github.com/Celeautech-Lab/Series-3D-printing-sequencer)
 
@@ -15,6 +15,7 @@ The application prepares text; it does not validate that a generated file is saf
 - [Prepare source G-code](#prepare-source-g-code)
 - [`serie.csv` format](#seriecsv-format)
 - [Transition G-code and machine safety](#transition-g-code-and-machine-safety)
+- [Settings, data and privacy](#settings-data-and-privacy)
 - [Validation, errors, and limitations](#validation-errors-and-limitations)
 - [Build from source (optional)](#build-from-source-optional)
 - [License](#license)
@@ -40,39 +41,40 @@ On macOS, extract `PrintSeriesGenerator-macOS-AppleSilicon.tar.gz` and open the 
 
 ## Run from source
 
-The repository source layout uses `src/` and the entry point is `src/main.py`:
+The repository source layout uses `src/` and the entry point is `src/main.py`. Python 3.10 or newer is required; the only runtime dependency is PySide6 (Qt for Python, essential modules only):
 
 ```bash
 git clone https://github.com/Celeautech-Lab/Series-3D-printing-sequencer.git
 cd Series-3D-printing-sequencer
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m pip install -r requirements.txt
 python src/main.py
 ```
 
-The application uses Python's standard library and Tkinter. On Debian/Ubuntu, install Tkinter if it is not already available:
+A graphical desktop session is required. On a minimal Linux installation, Qt may also need the system packages `libxcb-cursor0` and `libxkbcommon-x11-0` (Debian/Ubuntu names).
 
-```bash
-sudo apt install python3-tk
-```
-
-A graphical desktop session is required. The source entry point opens the Tkinter interface; cancelling the interface does not generate a sequence.
+`python src/main.py --version` prints the version. `python -m unittest discover -s tests` runs the tests of the composition logic and of the settings storage (no display needed).
 
 ## Quick start
 
 1. Launch the release binary or run `python src/main.py`.
-2. Click **Select folder** and choose the folder that directly contains the source G-code files. Subfolders are not scanned.
+2. On the **Sequence** page, click **Select folder** (or press Ctrl+O / Cmd+O) and choose the folder that directly contains the source G-code files. Subfolders are not scanned.
 3. The application recognizes `.gcode`, `.gco`, and `.g` files, case-insensitively. Other extensions are ignored.
-4. Review the validation report. Files with invalid markers are excluded; valid files are loaded into the table.
+4. Review the validation report. Files with invalid markers are excluded; valid files are loaded into the print order. The report can be reopened with **View report** on the *Source folder* card.
 5. If the folder contains `serie.csv`, review its imported cycles, order, and occurrences.
-6. Double-click an **Occurrences** value to edit it (`0`–`999` in the GUI), or drag rows to change their order.
-7. Set **Cycles**. The displayed totals are parts per cycle and total planned parts.
-8. Open **Settings** and review the inter-part transition G-code. Adapt it to the target machine.
-9. Click **Generate G-code**, choose an output path, and inspect the saved file before sending it to a printer.
+6. Drag rows to change their order. Double-click an occurrence (or select a row and press Enter) to type a value from `0` to `999`; `+` and `−` change it by one.
+7. Set **Cycles**. The tiles show the parts per cycle and the total planned parts.
+8. Open the **Transition** page and review the inter-part transition G-code. Adapt it to the target machine and click **Save**.
+9. Click **Generate G-code**, choose an output path, and inspect the saved file before sending it to a printer. The window stays open, so another series can be generated; **Show in folder** opens the output folder.
 
 ![Print sequence overview](media/print-sequence-overview.png)
 
 *Review the print order, occurrences, cycle count, and generated totals before composing the series.*
 
-The **Save series** button creates or overwrites `serie.csv` in the selected folder. If no folder is selected, it asks for a destination folder.
+The **Save series** button (Ctrl+S / Cmd+S on the Sequence page) creates or overwrites `serie.csv` in the selected folder. If no folder is selected, it asks for a destination folder.
+
+The interface follows the CeleauTech design system shared with CeleauCloud: black and white, light or dark. The **Settings** page selects *System*, *Light* or *Dark*.
 
 ## How composition works
 
@@ -172,7 +174,7 @@ The GUI's inline occurrence editor is limited to `0`–`999`; the CSV parser its
 
 ## Transition G-code and machine safety
 
-The transition is editable in **Settings** and persisted under the `transition_gcode` key in `settings.json`. The supplied default is:
+The transition is editable on the **Transition** page and persisted under the `transition_gcode` key of the user `settings.json` (see [Settings, data and privacy](#settings-data-and-privacy)). If the editor has unsaved changes when you generate, the application asks whether to save them or to use the saved version. The supplied default is:
 
 ```gcode
 ; --- BELT TRANSITION ---
@@ -203,6 +205,20 @@ Before a production series:
 
 G-code is executable machine instruction, not harmless document data. Treat source G-code, `serie.csv`, transition settings, and downloaded binaries as untrusted until reviewed. The software does not check for collisions, unsafe temperatures, firmware compatibility, kinematics, travel limits, pin assignments, or physical safety.
 
+## Settings, data and privacy
+
+The application stores two values, the transition G-code and the theme, in a `settings.json` file of the per-user configuration folder:
+
+| OS | Location |
+| --- | --- |
+| Windows | `%APPDATA%\CeleauTech\PrintSeriesGenerator\settings.json` |
+| macOS | `~/Library/Application Support/CeleauTech/PrintSeriesGenerator/settings.json` |
+| Linux | `$XDG_CONFIG_HOME/celeautech/print-series-generator/settings.json` (default `~/.config/…`) |
+
+The exact path is shown on the **Settings** page, with a button that opens the folder. Writes are atomic (temporary file, then replace). Version 1.x kept `settings.json` beside the executable (or in `src/` from source); that file is read once as a fallback so a custom transition is kept, and the next save writes to the new location. The old file is never modified.
+
+The application has no network code, no telemetry, no account and no API key. It only reads the folder you select, writes the files you choose (`serie.csv`, the compiled G-code) and its own `settings.json`. The documentation and license buttons open your web browser. Nothing in the repository or in the binaries is specific to a user, host or machine.
+
 ## Validation, errors, and limitations
 
 ![G-code validation report](media/gcode-validation-report.png)
@@ -226,20 +242,22 @@ The validator is deliberately limited: it checks readability and marker structur
 
 ## Build from source (optional)
 
-Most users should use a published release or run from source. For an optional local build, the repository provides `build_exe.py` and expects the `src/` layout. Install PyInstaller first:
+Most users should use a published release or run from source. Every push to the repository builds the three binaries in GitHub Actions (`.github/workflows/build.yml`) and keeps them as workflow artifacts; a GitHub release is created only when a `v*` tag is pushed. For a local build:
 
 ```bash
-python -m pip install pyinstaller
-python build_exe.py --asset PrintSeriesGenerator-Linux-x64
+python -m pip install -r requirements.txt -r requirements-build.txt
+python build_exe.py
 ```
 
-The script selects the platform-specific mode and includes `src/settings.json`:
+`build_exe.py` bundles `src/settings.json` (read-only default) and `assets/` (logo, icon) and selects the platform-specific mode:
 
-- Windows: one executable, normally named `PrintSeriesGenerator-Windows-x64.exe`;
-- Linux: one executable, normally named `PrintSeriesGenerator-Linux-x64`;
-- macOS: an `.app` bundle archived as `PrintSeriesGenerator-macOS-AppleSilicon.tar.gz`.
+- Windows: one executable, `dist/PrintSeriesGenerator-Windows.exe`;
+- Linux: one executable, `dist/PrintSeriesGenerator-Linux`;
+- macOS: `PrintSeriesGenerator.app`, archived as `dist/PrintSeriesGenerator-macOS-AppleSilicon.tar.gz`.
 
-Build on the target operating system; this is not a cross-compilation procedure. The script removes previous `build/` and `dist/` directories before building. The workflow also documents Python 3.11 and a Linux Tkinter installation, but a local build still depends on the host's Python, Tkinter, PyInstaller, and platform environment. A build completing is not a hardware-safety or cross-platform compatibility test.
+`--asset NAME` overrides the output name. Build on the target operating system; this is not a cross-compilation procedure. The script removes previous `build/` and `dist/` directories before building. In CI each binary is started with `--self-test` (window built off screen, then closed) to check that Qt and the assets load. A build completing is not a hardware-safety or cross-platform compatibility test.
+
+`python tools/screenshots.py OUTPUT_DIR` renders every page off screen in light and dark mode with sample files (used by CI and for the images of this README).
 
 ## License
 

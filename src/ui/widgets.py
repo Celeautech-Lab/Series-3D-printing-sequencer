@@ -185,6 +185,8 @@ class Pill(QLabel):
                  parent: QWidget | None = None):
         super().__init__(text, parent)
         self.setObjectName("Pill")
+        self.setFixedHeight(26)  # Radius 12 must stay below half the height.
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.set_state(text, filled)
 
     def set_state(self, text: str, filled: bool) -> None:
@@ -299,7 +301,11 @@ class EmptyState(QWidget):
         body = label(text, "Muted", wrap=True)
         body.setAlignment(Qt.AlignmentFlag.AlignCenter)
         body.setMaximumWidth(460)
-        col.addWidget(body, 0, Qt.AlignmentFlag.AlignHCenter)
+        centered = QHBoxLayout()  # Keeps height-for-width of the wrapped text.
+        centered.addStretch(1)
+        centered.addWidget(body, 3)
+        centered.addStretch(1)
+        col.addLayout(centered)
         if action is not None:
             col.addSpacing(6)
             col.addWidget(action, 0, Qt.AlignmentFlag.AlignHCenter)
