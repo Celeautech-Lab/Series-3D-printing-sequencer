@@ -95,12 +95,14 @@ class ValidationReportDialog(Dialog):
     """Excluded G-code files and serie.csv problems."""
 
     def __init__(self, parent: QWidget | None, issues: list,
-                 csv_errors: list[tuple[str, list[str]]]):
-        total = len(issues) + sum(len(items) for _, items in csv_errors)
+                 csv_errors: list[tuple[str, list[str]]], compat: list | None = None):
+        compat = compat or []
+        total = len(issues) + sum(len(items) for _, items in csv_errors) + len(compat)
         super().__init__(parent, "Validation report", "warning", width=560)
-        self.resize(580, 440)
+        self.resize(600, 480)
         self.body.addWidget(label(
-            f"{total} problem(s) found. Excluded files are not loaded in the print order.",
+            f"{total} problem(s) found. Excluded files are not loaded in the print order; "
+            "compatibility warnings concern the parts with at least one occurrence.",
             "Muted", wrap=True))
 
         content = QWidget()
@@ -116,6 +118,10 @@ class ValidationReportDialog(Dialog):
             rows.addWidget(self._section(error_type))
             for item in items:
                 rows.addWidget(self._row(item, None))
+        if compat:
+            rows.addWidget(self._section("Compatibility of the selected parts"))
+            for warning in compat:
+                rows.addWidget(self._row(warning.title, warning.detail))
         rows.addStretch(1)
 
         scroll = QScrollArea()

@@ -2,10 +2,13 @@
 main.py — Entry point.
 GUI → tag validation → sequence composition → file export.
 
-Options (no other argument is read):
-  --version    print the version and exit
-  --self-test  build the window off screen and exit (used by CI on the
-               packaged binaries to check that Qt and the assets load)
+Usage:
+  (no argument)  open the interface
+  check ...      command line, see ``cli.py`` or ``check --help``
+  generate ...   command line, see ``cli.py`` or ``generate --help``
+  --version      print the version and exit
+  --self-test    build the window off screen and exit (used by CI on the
+                 packaged binaries to check that Qt and the assets load)
 """
 
 from __future__ import annotations
@@ -38,6 +41,11 @@ def _self_test() -> int:
 
 def main() -> int:
     args = sys.argv[1:]
+    if args and args[0] in ("check", "generate", "-h", "--help"):
+        import cli
+
+        cli.attach_windows_console()
+        return cli.run(args)
     if "--version" in args:
         print(f"{app_info.NAME} {app_info.VERSION}")
         return 0

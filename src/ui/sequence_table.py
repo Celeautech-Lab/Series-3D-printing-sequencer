@@ -11,9 +11,10 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate, QStyleOptionViewItem, QTreeWidget, QTreeWidgetItem,
 )
 
+import gcode_meta
 from ui import icons, theme
 
-COL_RANK, COL_FILE, COL_COUNT = 0, 1, 2
+COL_RANK, COL_FILE, COL_TIME, COL_FIL, COL_COUNT = 0, 1, 2, 3, 4
 MAX_OCCURRENCES = 999
 ROW_HEIGHT = 46
 PATH_ROLE = Qt.ItemDataRole.UserRole
@@ -59,6 +60,23 @@ class FileDelegate(QStyledItemDelegate):
     def sizeHint(self, option, index):  # noqa: N802
         hint = super().sizeHint(option, index)
         return QSize(hint.width(), ROW_HEIGHT)
+
+
+class MutedDelegate(QStyledItemDelegate):
+    """Secondary value (slicer estimate), right-aligned in the muted color."""
+
+    def paint(self, painter, option, index):
+        _blank_background(self, painter, option, index)
+        painter.save()
+        painter.setPen(QColor(theme.tokens().muted))
+        painter.setFont(option.font)
+        painter.drawText(option.rect.adjusted(6, 0, -12, 0),
+                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                         str(index.data(Qt.ItemDataRole.DisplayRole) or ""))
+        painter.restore()
+
+    def sizeHint(self, option, index):  # noqa: N802
+        return QSize(96, ROW_HEIGHT)
 
 
 class CountDelegate(QStyledItemDelegate):
@@ -120,11 +138,12 @@ class SequenceTable(QTreeWidget):
     """Flat list of (file, occurrences) rows in print order."""
 
     changed = Signal()
+    urls_dropped = Signal(list)  # list[Path] dropped from outside the app
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setColumnCount(3)
-        self.setHeaderLabels(["#", "File", "Occurrences"])
+        self.setColumnCount(5)
+        self.setHeaderLabels(["#", "File", "Time", "Filament", "Occurrences"])
         self.setRootIsDecorated(False)
         self.setUniformRowHeights(True)
         self.setAllColumnsShowFocus(True)
@@ -144,6 +163,8 @@ class SequenceTable(QTreeWidget):
 
         self.setItemDelegateForColumn(COL_RANK, RankDelegate(self))
         self.setItemDelegateForColumn(COL_FILE, FileDelegate(self))
+        self.setItemDelegateForColumn(COL_TIME, MutedDelegate(self))
+        self.setItemDelegateForColumn(COL_FIL, MutedDelegate(self))
         self.setItemDelegateForColumn(COL_COUNT, CountDelegate(self))
 
         header = self.header()
@@ -151,11 +172,14 @@ class SequenceTable(QTreeWidget):
         header.setSectionsMovable(False)
         header.setSectionResizeMode(COL_RANK, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(COL_FILE, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(COL_COUNT, QHeaderView.ResizeMode.Fixed)
+        for col, width in ((COL_TIME, 96), (COL_FIL, 96), (COL_COUNT, 140)):
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
+            header.resizeSection(col, width)
         header.resizeSection(COL_RANK, 72)
-        header.resizeSection(COL_COUNT, 140)
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.headerItem().setTextAlignment(COL_COUNT, Qt.AlignmentFlag.AlignCenter)
+        for col in (COL_TIME, COL_FIL):
+            self.headerItem().setTextAlignment(col, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         self.itemDoubleClicked.connect(self._on_double_click)
         self.itemChanged.connect(self._on_item_changed)
@@ -163,7 +187,9 @@ class SequenceTable(QTreeWidget):
 
     # ------------------------------------------------------------------ data
 
-    def set_rows(self, rows: list[tuple[Path, int]]) -> None:
+    def set_rows(self, rows: list[tuple[Path, int]], metas: dict | None = None) -> None:
+        """``metas``: {path: FileMeta} for the Time and Filament columns."""
+        metas = metas or {}
         self.blockSignals(True)
         try:
             self.clear()
@@ -176,6 +202,14 @@ class SequenceTable(QTreeWidget):
                 item.setText(COL_FILE, path.name)
                 item.setToolTip(COL_FILE, path.name)
                 item.setData(COL_FILE, PATH_ROLE, str(path))
+                meta = metas.get(path)
+                if meta is not None:
+                    item.setText(COL_TIME, gcode_meta.format_duration(meta.time_s))
+                    item.setText(COL_FIL, gcode_meta.format_mass(meta.filament_g))
+                    if meta.filament_g_derived:
+                        item.setToolTip(COL_FIL, "Derived from the filament length, density and diameter stated in the file")
+                    if meta.time_s is None:
+                        item.setToolTip(COL_TIME, "The file states no print time estimate")
                 item.setData(COL_COUNT, Qt.ItemDataRole.DisplayRole, int(count))
                 item.setFlags(flags)
                 self.addTopLevelItem(item)
@@ -229,7 +263,28 @@ class SequenceTable(QTreeWidget):
 
     # ---------------------------------------------------------- drag and drop
 
+    @staticmethod
+    def _external(event) -> bool:
+        return event.source() is None and event.mimeData().hasUrls()
+
+    def dragEnterEvent(self, event):  # noqa: N802
+        if self._external(event):
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event):  # noqa: N802
+        if self._external(event):
+            event.acceptProposedAction()
+        else:
+            super().dragMoveEvent(event)
+
     def dropEvent(self, event):  # noqa: N802
+        if self._external(event):
+            paths = [Path(u.toLocalFile()) for u in event.mimeData().urls() if u.isLocalFile()]
+            event.acceptProposedAction()
+            self.urls_dropped.emit(paths)
+            return
         super().dropEvent(event)
         QTimer.singleShot(0, self._renumber)
 

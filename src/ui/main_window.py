@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -82,7 +84,8 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         self.transition_page = TransitionPage()
-        self.sequence_page = SequencePage(self.transition_for_generation)
+        self.sequence_page = SequencePage(self.transition_for_generation,
+                                          self.current_transition)
         self.settings_page = SettingsPage()
         for page, text, icon_name in (
             (self.sequence_page, "Sequence", "sequence"),
@@ -99,6 +102,10 @@ class MainWindow(QMainWindow):
         for page in (self.sequence_page, self.transition_page):
             page.message.connect(self.snackbar.show_message)
         self.sequence_page.generated.connect(self._remember)
+        self.transition_page.saved_changed.connect(self.sequence_page.refresh_warnings)
+        self.settings_page.price_changed.connect(self.sequence_page.refresh_estimates)
+        self.sequence_page.table.urls_dropped.connect(self.open_paths)
+        self.setAcceptDrops(True)
 
         for i, btn in enumerate(self.sidebar.buttons):
             sc = QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self)
@@ -106,6 +113,7 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence.StandardKey.Open, self).activated.connect(
             self.sequence_page.select_folder)
         QShortcut(QKeySequence.StandardKey.Save, self).activated.connect(self._save_shortcut)
+        QShortcut(QKeySequence("Ctrl+G"), self).activated.connect(self._generate_shortcut)
 
     def show_page(self, index: int) -> None:
         self.sidebar.buttons[index].click()
@@ -137,6 +145,10 @@ class MainWindow(QMainWindow):
 
     # --------------------------------------------------------------- wiring
 
+    def current_transition(self) -> tuple[str, str]:
+        page = self.transition_page
+        return page.active, page.saved_text
+
     def transition_for_generation(self) -> str | None:
         page = self.transition_page
         if not page.is_dirty():
@@ -159,6 +171,44 @@ class MainWindow(QMainWindow):
                 self.snackbar.show_message("Transition G-code saved")
         else:
             self.sequence_page.save_series()
+
+    def _generate_shortcut(self) -> None:
+        self.show_page(0)
+        if self.sequence_page.generate_btn.isEnabled():
+            self.sequence_page.generate_gcode()
+
+    # ---------------------------------------------------------- drag & drop
+
+    @staticmethod
+    def _local_paths(event) -> list[Path]:
+        data = event.mimeData()
+        if not data.hasUrls():
+            return []
+        return [Path(u.toLocalFile()) for u in data.urls() if u.isLocalFile()]
+
+    def dragEnterEvent(self, event):  # noqa: N802
+        if self._local_paths(event):
+            event.acceptProposedAction()
+
+    def dragMoveEvent(self, event):  # noqa: N802
+        if self._local_paths(event):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):  # noqa: N802
+        paths = self._local_paths(event)
+        if paths:
+            event.acceptProposedAction()
+            self.open_paths(paths)
+
+    def open_paths(self, paths: list[Path]) -> None:
+        """Open a dropped folder, or the folder of dropped G-code / serie.csv files."""
+        folders = {p if p.is_dir() else p.parent for p in paths if p.exists()}
+        if len(folders) != 1:
+            self.snackbar.show_message(
+                "Drop one folder, or files from a single folder")
+            return
+        self.show_page(0)
+        self.sequence_page.load_folder(folders.pop())
 
     def _remember(self, plan, output) -> None:
         self.last_plan, self.last_output = plan, output

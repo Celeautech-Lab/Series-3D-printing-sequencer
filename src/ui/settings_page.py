@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QAbstractSpinBox, QDoubleSpinBox, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget,
+)
 
 import app_info
 import settings
@@ -13,6 +15,8 @@ from ui.widgets import AppBar, BrandLogo, Button, Card, Segmented, label
 
 
 class SettingsPage(QWidget):
+    price_changed = Signal()
+
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         root = QVBoxLayout(self)
@@ -33,10 +37,32 @@ class SettingsPage(QWidget):
         appearance.body.addWidget(seg)
         col.addWidget(appearance)
 
+        # ---- Cost
+        cost = Card("Filament cost",
+                    "Used to show an approximate material cost next to the filament "
+                    "estimate. Leave at 0 to hide it.", "file")
+        price_row = QHBoxLayout()
+        price_row.setSpacing(12)
+        price_row.addWidget(label("Price per kilogram", "Strong"))
+        self.price = QDoubleSpinBox()
+        self.price.setRange(0, 1000)
+        self.price.setDecimals(2)
+        self.price.setSingleStep(1)
+        self.price.setSuffix(" €/kg")
+        self.price.setSpecialValueText("Not set")
+        self.price.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.price.setFixedWidth(150)
+        self.price.setValue(settings.load_options()["filament_price_per_kg"] or 0)
+        self.price.editingFinished.connect(self._save_price)
+        price_row.addWidget(self.price)
+        price_row.addStretch(1)
+        cost.body.addLayout(price_row)
+        col.addWidget(cost)
+
         # ---- Storage
         storage = Card("Storage",
-                       "Only the transition G-code and the theme are stored, "
-                       "in your user configuration folder. Nothing is sent anywhere.",
+                       "Transition presets, theme, generation options and filament price "
+                       "are stored in your user configuration folder. Nothing is sent anywhere.",
                        "storage")
         path = label(str(settings.settings_path()), "Mono", wrap=True, selectable=True)
         path.setFont(theme.mono_font(12))
@@ -75,6 +101,15 @@ class SettingsPage(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setWidget(inner)
         root.addWidget(scroll, 1)
+
+    def _save_price(self) -> None:
+        value = round(self.price.value(), 2)
+        try:
+            settings.save_options(filament_price_per_kg=value if value > 0 else None)
+        except OSError as exc:
+            dialogs.error(self.window(), "Price not saved", str(exc))
+            return
+        self.price_changed.emit()
 
     def _open_config_dir(self) -> None:
         folder = settings.user_config_dir()

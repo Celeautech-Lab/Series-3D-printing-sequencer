@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from PySide6.QtCore import (
-    QEasingCurve, QPropertyAnimation, QSize, Qt, QTimer, Signal,
+    QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal,
 )
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
-    QPushButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
+    QAbstractButton, QAbstractSpinBox, QFrame, QGraphicsOpacityEffect,
+    QHBoxLayout, QLabel, QPushButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
 )
 
 import resources
@@ -201,7 +202,8 @@ class MetricTile(QFrame):
     def __init__(self, icon_name: str, caption: str, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("Tile")
-        self.setMinimumWidth(120)
+        self.setMinimumWidth(132)
+        self.setMinimumHeight(92)
         col = QVBoxLayout(self)
         col.setContentsMargins(14, 10, 14, 12)
         col.setSpacing(4)
@@ -212,9 +214,30 @@ class MetricTile(QFrame):
         col.addLayout(top)
         self.value = label("0", "TileValue")
         col.addWidget(self.value)
+        self.detail = label("", "TileLabel", wrap=True)
+        self.detail.hide()
+        col.addWidget(self.detail)
+        col.addStretch(1)  # Values stay aligned at the top of every tile.
 
-    def set_value(self, text: str) -> None:
+    def set_value(self, text: str, detail: str | None = None) -> None:
         self.value.setText(text)
+        self.detail.setText(detail or "")
+        self.detail.setVisible(bool(detail))
+        self._fit()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self) -> None:
+        """Shrink the value font (21 → 14 px) rather than clipping it."""
+        available = self.contentsRect().width() - 28
+        font = self.value.font()
+        for size in range(21, 13, -1):
+            font.setPixelSize(size)
+            if QFontMetrics(font).horizontalAdvance(self.value.text()) <= available:
+                break
+        self.value.setStyleSheet(f"font-size: {font.pixelSize()}px;")
 
 
 class Stepper(QWidget):
@@ -362,3 +385,76 @@ class Snackbar(QLabel):
         self._anim.finished.connect(self.hide)
         self._anim.start()
 
+
+
+class Switch(QAbstractButton):
+    """On/off switch drawn like CeleauCloud's (filled track when on)."""
+
+    def __init__(self, checked: bool = False, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setChecked(checked)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(46, 26)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        theme.manager().changed.connect(self.update)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(46, 26)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        t = theme.tokens()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        track = QRectF(1, 1, self.width() - 2, self.height() - 2)
+        on = self.isChecked()
+        enabled = self.isEnabled()
+        if on:
+            p.setPen(QPen(QColor(t.fg if enabled else t.outline_variant), 1))
+            p.setBrush(QColor(t.fg if enabled else t.outline_variant))
+        else:
+            p.setPen(QPen(QColor(t.outline if enabled else t.outline_variant), 1.5))
+            p.setBrush(QColor(t.bg))
+        p.drawRoundedRect(track, track.height() / 2, track.height() / 2)
+        d = track.height() - (8 if on else 10)
+        x = track.right() - d - 4 if on else track.left() + 5
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(t.bg if on else (t.outline if enabled else t.outline_variant)))
+        p.drawEllipse(QRectF(x, track.center().y() - d / 2, d, d))
+        if self.hasFocus():
+            p.setPen(QPen(QColor(t.fg), 1, Qt.PenStyle.DotLine))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 13, 13)
+        p.end()
+
+
+class SwitchRow(QWidget):
+    """Title + description on the left, switch on the right (list tile)."""
+
+    def __init__(self, title: str, description: str, checked: bool,
+                 parent: QWidget | None = None):
+        super().__init__(parent)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 4, 0, 4)
+        row.setSpacing(16)
+        texts = QVBoxLayout()
+        texts.setSpacing(2)
+        texts.addWidget(label(title, "Strong"))
+        texts.addWidget(label(description, "Muted", wrap=True))
+        row.addLayout(texts, 1)
+        self.switch = Switch(checked)
+        self.switch.setAccessibleName(title)
+        row.addWidget(self.switch, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def isChecked(self) -> bool:  # noqa: N802
+        return self.switch.isChecked()
+
+
+class Chip(QPushButton):
+    """Checkable rounded chip (transition presets)."""
+
+    def __init__(self, text: str, parent: QWidget | None = None):
+        super().__init__(text, parent)
+        self.setObjectName("Chip")
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)

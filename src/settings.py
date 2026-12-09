@@ -9,7 +9,8 @@ temporary inside a PyInstaller one-file build) and never in the repository:
 * Linux:   ``$XDG_CONFIG_HOME/celeautech/print-series-generator/settings.json``
   (``~/.config`` when ``XDG_CONFIG_HOME`` is unset)
 
-The file holds no personal data: only the transition text and the theme.
+The file holds no personal data: transition presets, theme, generation
+options and an optional filament price.
 A ``settings.json`` written by version 1.x (beside the executable, or in
 ``src/`` for source runs) is read once as a fallback, so an existing custom
 transition is kept; the next save writes to the new location.
@@ -122,8 +123,11 @@ def _first_string(paths: list[Path], key: str) -> str | None:
 
 
 # ----------------------------------------------------------------------------
-# Transition G-code
+# Transition G-code and named presets
 # ----------------------------------------------------------------------------
+
+DEFAULT_PRESET_NAME = "Default"
+
 
 def default_transition() -> str:
     """Bundled default transition (falls back to the built-in constant)."""
@@ -131,23 +135,93 @@ def default_transition() -> str:
     return value if value is not None else DEFAULT_TRANSITION
 
 
-def load_transition() -> str:
-    """User transition, else a 1.x transition, else the bundled default."""
+def _single_transition() -> str:
+    """Pre-preset value: user ``transition_gcode``, a 1.x file, or the default."""
     paths = [settings_path()]
     paths += [p for p in _legacy_paths() if p not in paths]
     value = _first_string(paths, "transition_gcode")
     return value if value is not None else default_transition()
 
 
+def load_presets() -> tuple[list[tuple[str, str]], str]:
+    """Return ([(name, gcode)], active name). Always at least one preset."""
+    data = _read(settings_path())
+    presets: list[tuple[str, str]] = []
+    raw = data.get("transitions")
+    if isinstance(raw, list):
+        for entry in raw:
+            if (isinstance(entry, dict) and isinstance(entry.get("name"), str)
+                    and isinstance(entry.get("gcode"), str) and entry["name"].strip()
+                    and entry["name"] not in (n for n, _ in presets)):
+                presets.append((entry["name"], entry["gcode"]))
+    if not presets:
+        presets = [(DEFAULT_PRESET_NAME, _single_transition())]
+    names = [n for n, _ in presets]
+    active = data.get("active_transition")
+    return presets, active if active in names else names[0]
+
+
+def save_presets(presets: list[tuple[str, str]], active: str) -> None:
+    names = [n for n, _ in presets]
+    if not presets or len(set(names)) != len(names) or active not in names:
+        raise ValueError("invalid transition presets")
+    _write({
+        "transitions": [{"name": n, "gcode": g} for n, g in presets],
+        "active_transition": active,
+    })
+
+
+def load_transition(name: str | None = None) -> str:
+    """G-code of the preset ``name`` (default: the active preset)."""
+    presets, active = load_presets()
+    wanted = name or active
+    for preset_name, gcode in presets:
+        if preset_name == wanted:
+            return gcode
+    raise KeyError(wanted)
+
+
 def save_transition(gcode: str) -> None:
-    _write({"transition_gcode": gcode})
+    """Replace the G-code of the active preset."""
+    presets, active = load_presets()
+    save_presets([(n, gcode if n == active else g) for n, g in presets], active)
 
 
 def reset_transition() -> str:
-    """Restore and persist the default transition G-code."""
+    """Restore and persist the default G-code in the active preset."""
     default = default_transition()
     save_transition(default)
     return default
+
+
+# ----------------------------------------------------------------------------
+# Generation options
+# ----------------------------------------------------------------------------
+
+OPTION_DEFAULTS = {
+    "part_markers": True,       # comments only: no machine effect
+    "progress_m117": False,     # M117 needs display support in the firmware
+    "filament_price_per_kg": None,
+}
+
+
+def load_options() -> dict:
+    data = _read(settings_path())
+    out = dict(OPTION_DEFAULTS)
+    for key in ("part_markers", "progress_m117"):
+        if isinstance(data.get(key), bool):
+            out[key] = data[key]
+    price = data.get("filament_price_per_kg")
+    if isinstance(price, (int, float)) and not isinstance(price, bool) and price > 0:
+        out["filament_price_per_kg"] = float(price)
+    return out
+
+
+def save_options(**values) -> None:
+    unknown = set(values) - set(OPTION_DEFAULTS)
+    if unknown:
+        raise ValueError(f"unknown options: {sorted(unknown)}")
+    _write(values)
 
 
 # ----------------------------------------------------------------------------

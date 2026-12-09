@@ -126,7 +126,7 @@ QPushButton#NavButton:checked {{ background: {t.fg}; color: {t.bg}; font-weight:
 #CardSubtitle {{ font-size: 12px; }}
 #Tile {{ border: 1px solid {t.outline_variant}; border-radius: 12px; }}
 #TileLabel {{ color: {t.muted}; font-size: 12px; font-weight: 500; }}
-#TileValue {{ font-size: 24px; font-weight: 800; }}
+#TileValue {{ font-size: 21px; font-weight: 800; }}
 #EmptyTitle {{ font-size: 16px; font-weight: 700; }}
 #DialogTitle {{ font-size: 18px; font-weight: 700; }}
 #Strong {{ font-weight: 700; }}
@@ -158,11 +158,16 @@ QPushButton[segment="last"] {{ border-top-right-radius: 12px; border-bottom-righ
 QPushButton[segment="middle"], QPushButton[segment="last"] {{ border-left: none; }}
 QPushButton[segment="first"]:checked, QPushButton[segment="middle"]:checked, QPushButton[segment="last"]:checked {{ background: {t.fg}; color: {t.bg}; border-color: {t.fg}; font-weight: 700; }}
 
+QPushButton#Chip {{ min-height: 34px; padding: 0 14px; border-radius: 10px; font-weight: 600; }}
+QPushButton#Chip:checked {{ background: {t.fg}; color: {t.bg}; border-color: {t.fg}; font-weight: 700; }}
+QPushButton#Token {{ min-height: 28px; padding: 0 8px; border-radius: 8px; border: 1px solid {t.outline_variant};
+    font-family: monospace; font-size: 12px; font-weight: 500; }}
+
 /* ---------- Inputs ---------- */
-QSpinBox, QLineEdit {{ border: 1px solid {t.outline}; border-radius: 12px;
+QSpinBox, QDoubleSpinBox, QLineEdit {{ border: 1px solid {t.outline}; border-radius: 12px;
     padding: 0 10px; min-height: 38px; background: {t.bg};
     selection-background-color: {t.fg}; selection-color: {t.bg}; }}
-QSpinBox:focus, QLineEdit:focus {{ border: 2px solid {t.fg}; padding: 0 9px; }}
+QSpinBox:focus, QDoubleSpinBox:focus, QLineEdit:focus {{ border: 2px solid {t.fg}; padding: 0 9px; }}
 QSpinBox#Stepper {{ font-size: 16px; font-weight: 700; min-width: 64px; }}
 QSpinBox#CellSpin {{ min-height: 0; border-radius: 10px; font-weight: 700; padding: 0 6px; }}
 QPlainTextEdit {{ border: 1px solid {t.outline}; border-radius: 12px; padding: 8px;
@@ -178,6 +183,10 @@ QHeaderView {{ background: {t.bg}; border: none; }}
 QHeaderView::section {{ background: {t.bg}; color: {t.muted}; font-weight: 600;
     font-size: 12px; border: none; border-bottom: 1px solid {t.outline_variant};
     padding: 8px 6px; }}
+
+QProgressBar {{ border: none; background: {t.outline_variant}; border-radius: 3px;
+    max-height: 6px; min-height: 6px; }}
+QProgressBar::chunk {{ background: {t.fg}; border-radius: 3px; }}
 
 /* ---------- Scrolling ---------- */
 QScrollArea {{ border: none; }}

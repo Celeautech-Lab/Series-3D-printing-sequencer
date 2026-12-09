@@ -15,6 +15,9 @@ The application prepares text; it does not validate that a generated file is saf
 - [Prepare source G-code](#prepare-source-g-code)
 - [`serie.csv` format](#seriecsv-format)
 - [Transition G-code and machine safety](#transition-g-code-and-machine-safety)
+- [Estimates and compatibility checks](#estimates-and-compatibility-checks)
+- [Generation options: markers, resume, progress](#generation-options-markers-resume-progress)
+- [Command line](#command-line)
 - [Settings, data and privacy](#settings-data-and-privacy)
 - [Validation, errors, and limitations](#validation-errors-and-limitations)
 - [Build from source (optional)](#build-from-source-optional)
@@ -59,14 +62,14 @@ A graphical desktop session is required. On a minimal Linux installation, Qt may
 ## Quick start
 
 1. Launch the release binary or run `python src/main.py`.
-2. On the **Sequence** page, click **Select folder** (or press Ctrl+O / Cmd+O) and choose the folder that directly contains the source G-code files. Subfolders are not scanned.
+2. On the **Sequence** page, click **Select folder** (or press Ctrl+O / Cmd+O, or drop the folder or one of its files on the window) and choose the folder that directly contains the source G-code files. Subfolders are not scanned.
 3. The application recognizes `.gcode`, `.gco`, and `.g` files, case-insensitively. Other extensions are ignored.
 4. Review the validation report. Files with invalid markers are excluded; valid files are loaded into the print order. The report can be reopened with **View report** on the *Source folder* card.
 5. If the folder contains `serie.csv`, review its imported cycles, order, and occurrences.
 6. Drag rows to change their order. Double-click an occurrence (or select a row and press Enter) to type a value from `0` to `999`; `+` and `−` change it by one.
-7. Set **Cycles**. The tiles show the parts per cycle and the total planned parts.
-8. Open the **Transition** page and review the inter-part transition G-code. Adapt it to the target machine and click **Save**.
-9. Click **Generate G-code**, choose an output path, and inspect the saved file before sending it to a printer. The window stays open, so another series can be generated; **Show in folder** opens the output folder.
+7. Set **Cycles**. The tiles show the total parts, the estimated print time and the filament (with an approximate cost if a price is set in **Settings**). The table shows the slicer estimates of each file.
+8. Open the **Transition** page, select or create the preset of the target machine, review its G-code and click **Save**.
+9. Click **Generate G-code** (Ctrl+G / Cmd+G). Review the summary and any compatibility warning, choose the options (start part, markers, M117), then an output path, and inspect the saved file before sending it to a printer. The window stays open, so another series can be generated; **Show in folder** opens the output folder.
 
 ![Print sequence overview](media/print-sequence-overview.png)
 
@@ -174,7 +177,21 @@ The GUI's inline occurrence editor is limited to `0`–`999`; the CSV parser its
 
 ## Transition G-code and machine safety
 
-The transition is editable on the **Transition** page and persisted under the `transition_gcode` key of the user `settings.json` (see [Settings, data and privacy](#settings-data-and-privacy)). If the editor has unsaved changes when you generate, the application asks whether to save them or to use the saved version. The supplied default is:
+The transition is editable on the **Transition** page and persisted under the `transition_gcode` key of the user `settings.json` (see [Settings, data and privacy](#settings-data-and-privacy)). If the editor has unsaved changes when you generate, the application asks whether to save them or to use the saved version. Several transitions can be kept as named **presets** (one per machine or setup); the selected preset is used for generation and by the command line.
+
+The transition can use these variables, replaced for the part that was **just printed**; any other text between braces is left as is:
+
+| Variable | Value |
+| --- | --- |
+| `{PART_INDEX}` | number of the part in the series (1…N) |
+| `{PART_COUNT}` | number of parts in the series (N) |
+| `{PART_NAME}` | file name of the part |
+| `{CYCLE}` | current cycle (1…C) |
+| `{CYCLE_COUNT}` | number of cycles (C) |
+
+For example `M117 Done {PART_INDEX}/{PART_COUNT}`. A transition without variables is inserted exactly as written.
+
+The supplied default is:
 
 ```gcode
 ; --- BELT TRANSITION ---
@@ -205,9 +222,57 @@ Before a production series:
 
 G-code is executable machine instruction, not harmless document data. Treat source G-code, `serie.csv`, transition settings, and downloaded binaries as untrusted until reviewed. The software does not check for collisions, unsafe temperatures, firmware compatibility, kinematics, travel limits, pin assignments, or physical safety.
 
+## Estimates and compatibility checks
+
+When a folder is loaded, each valid file is read once for the values its slicer wrote in comments. Nothing is guessed: a value the file does not state is shown as `—`.
+
+| Value | Recognized comments |
+| --- | --- |
+| Print time | `; total estimated time: …` (Bambu Studio, OrcaSlicer), `; estimated printing time (normal mode) = …` (PrusaSlicer), `;TIME:` / `;PRINT.TIME:` (Cura, seconds) |
+| Filament weight | `; filament used [g] = …`, `; total filament used [g] = …`, `; total filament weight [g] : …`; otherwise derived from the length (`; filament used [mm]`, Cura `;Filament used: …m`) **only** when the file states `filament_density` and `filament_diameter` |
+| Nozzle, filament | `; nozzle_diameter`, Cura `;EXTRUDER_TRAIN.0.NOZZLE.DIAMETER`, `; filament_type` |
+| Temperatures | header commands `M104`/`M109`, `M140`/`M190`, `SET_HEATER_TEMPERATURE`, `EXTRUDER=`/`BED=` parameters of a start macro; otherwise the slicer configuration comments |
+| Modes | the last `G90`/`G91` and `M82`/`M83` of the header (the state in which the body starts) |
+
+The series totals add the estimate of every part. Each estimate is the slicer's for one whole file (its start and end sequences included); transitions, heating and ejection are **not** included, so the real duration differs. A total is shown as `—` as soon as one used file has no estimate.
+
+Because only the header of the first part is kept, every body runs with that header's temperatures and modes. For the files with at least one occurrence, the application warns when:
+
+- nozzle diameters, filament types, nozzle or bed temperatures, positioning (`G90`/`G91`) or extrusion (`M82`/`M83`) modes differ between files;
+- a file uses absolute extrusion (`M82`) and neither its body nor the transition resets the E axis (`G92 E0`): after the first part, the extruder would move by the difference between the last E of the previous part and the first E of the next one;
+- the transition ends in relative positioning (`G91`) or sets a different extrusion mode than the bodies.
+
+Warnings appear on the *Source folder* card, in the report and in the generation dialog. They do not block generation from the interface (the button becomes **Generate anyway**). These checks read comments and a few commands; they are not a G-code simulation.
+
+## Generation options: markers, resume, progress
+
+![Generation dialog](media/generate-dialog.png)
+
+*Summary, compatibility warnings and options before the output file is chosen.*
+
+The generation dialog offers:
+
+- **Start at part N** — resume an interrupted series. The output starts with the header of the file of part N, then parts N…end with their transitions, then the footer of the last part. The suggested file name is `serie_from_part_N.gcode`.
+- **Part markers** (on by default) — a comment `; PART i/N - file - cycle c/C` before each body. Comments have no machine effect and make it easy to find where a series stopped.
+- **Progress message (M117)** (off by default) — `M117 Part i/N` before each body. The firmware must support `M117` (on Klipper, `[display_status]`).
+
+The choices are remembered. With markers and M117 off and a transition without variables, the output is identical to version 1.x. The file is written progressively (constant memory, with a progress bar that can cancel) to a temporary file renamed at the end, so an existing file is never left half written. Line endings are LF on every OS.
+
+## Command line
+
+The same features are available without the interface:
+
+```bash
+python src/main.py check FOLDER
+python src/main.py generate FOLDER -o serie.gcode [--cycles N] [--start-part N] \
+    [--no-markers] [--m117] [--preset NAME | --transition-file FILE] [--force] [--overwrite]
+```
+
+`generate` takes the order, occurrences and cycles from `serie.csv` (required), uses the selected transition preset unless `--preset` or `--transition-file` is given, refuses to generate when there are compatibility warnings (unless `--force`) and never overwrites a file (unless `--overwrite`). Exit codes: `0` success, `1` error, `2` warnings, `3` output exists. The packaged binaries accept the same arguments (`PrintSeriesGenerator-Linux check FOLDER`, …); the Windows executable prints to the console it was started from.
+
 ## Settings, data and privacy
 
-The application stores two values, the transition G-code and the theme, in a `settings.json` file of the per-user configuration folder:
+The application stores its preferences — transition presets, theme, generation options (markers, M117) and the optional filament price — in a `settings.json` file of the per-user configuration folder:
 
 | OS | Location |
 | --- | --- |

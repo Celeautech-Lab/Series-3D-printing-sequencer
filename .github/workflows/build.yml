@@ -98,6 +98,7 @@ jobs:
         run: |
           chmod +x "${{ matrix.file }}"
           "${{ matrix.file }}" --self-test
+          "${{ matrix.file }}" generate --help
       - name: Self-test of the packaged binary (macOS)
         if: runner.os == 'macOS'
         env:

@@ -1,7 +1,7 @@
-"""Main page: source folder, print order, cycles, export.
+"""Main page: source folder, print order, cycles, estimates, export.
 
-The behaviour is the one of version 1.x (folder scan, tag validation,
-``serie.csv`` import, composition); only the presentation changed.
+Folder loading, validation and composition rules are those of version 1.x
+(see ``series.py`` and ``sequencer.py``); this page only presents them.
 """
 
 from __future__ import annotations
@@ -9,25 +9,27 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import QUrl, Qt, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QHBoxLayout, QStackedWidget,
-    QVBoxLayout, QWidget,
+    QApplication, QFileDialog, QFrame, QHBoxLayout, QProgressDialog,
+    QStackedWidget, QVBoxLayout, QWidget,
 )
 
 import csv_parser
+import gcode_meta
 import sequencer
+import series
+import settings
 from plan import ExecutionPlan, PlanItem
+from series import SERIE_CSV_NAME
 from ui import dialogs
+from ui.generate_dialog import GenerateDialog, cost_text
 from ui.sequence_table import SequenceTable
 from ui.widgets import (
     AppBar, Button, Card, EmptyState, MetricTile, Pill, Stepper, label,
 )
-from validator import check_files
 
-GCODE_EXTENSIONS = {".gcode", ".gco", ".g"}
-SERIE_CSV_NAME = "serie.csv"
 MAX_CYCLES = 9999  # serie.csv accepts any cycles value >= 1
 
 
@@ -36,14 +38,15 @@ class SequencePage(QWidget):
     message = Signal(str)
 
     def __init__(self, get_transition: Callable[[], str | None],
+                 current_transition: Callable[[], tuple[str, str]],
                  parent: QWidget | None = None):
+        """``get_transition`` may ask about unsaved edits (None = cancel);
+        ``current_transition`` returns (preset name, saved G-code)."""
         super().__init__(parent)
         self._get_transition = get_transition
-        self.selected_folder: Path | None = None
-        self.valid_files: list[Path] = []
-        self.invalid_files: list[Path] = []
-        self.issues: list = []
-        self.csv_errors: list[tuple[str, list[str]]] = []
+        self._current_transition = current_transition
+        self.loaded: series.LoadedFolder | None = None
+        self.compat: list[gcode_meta.CompatWarning] = []
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -51,6 +54,7 @@ class SequencePage(QWidget):
 
         bar = AppBar("Print sequence")
         self.select_btn = Button("Select folder", "folder", "outlined")
+        self.select_btn.setToolTip("Select folder (Ctrl+O). You can also drop a folder on the window.")
         self.select_btn.clicked.connect(self.select_folder)
         bar.actions.addWidget(self.select_btn)
         root.addWidget(bar)
@@ -64,11 +68,13 @@ class SequencePage(QWidget):
         self.folder_card = Card("Source folder", "No folder selected", "folder")
         self.status_pill = Pill("")
         self.status_pill.hide()
+        self.warning_pill = Pill("")
+        self.warning_pill.hide()
         self.report_btn = Button("View report", "warning", "text")
         self.report_btn.hide()
-        self.report_btn.clicked.connect(self._show_report)
-        self.folder_card.trailing.addWidget(self.status_pill, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.folder_card.trailing.addWidget(self.report_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.report_btn.clicked.connect(self.show_report)
+        for w in (self.status_pill, self.warning_pill, self.report_btn):
+            self.folder_card.trailing.addWidget(w, 0, Qt.AlignmentFlag.AlignVCenter)
         self.folder_card.body.setContentsMargins(0, 0, 0, 4)
         content.addWidget(self.folder_card)
 
@@ -81,16 +87,16 @@ class SequencePage(QWidget):
         empty_btn.clicked.connect(self.select_folder)
         self.stack.addWidget(EmptyState(
             "file", "No folder selected",
-            "Choose the folder that directly contains your tagged G-code files "
+            "Choose or drop the folder that directly contains your tagged G-code files "
             "(.gcode, .gco, .g). A serie.csv in that folder is loaded automatically.",
             empty_btn))
         self.table = SequenceTable()
-        self.table.changed.connect(self._update_totals)
+        self.table.changed.connect(self._on_table_changed)
         self.stack.addWidget(self.table)
         order.body.addWidget(self.stack, 1)
         content.addWidget(order, 1)
 
-        # ---- Cycles and totals
+        # ---- Cycles and estimates
         summary = QHBoxLayout()
         summary.setSpacing(12)
         cycles_card = Card("Cycles", "Repetitions of the print order.")
@@ -98,10 +104,12 @@ class SequencePage(QWidget):
         self.cycles.valueChanged.connect(lambda _v: self._update_totals())
         cycles_card.body.addWidget(self.cycles, 0, Qt.AlignmentFlag.AlignLeft)
         summary.addWidget(cycles_card, 0)
-        self.per_cycle_tile = MetricTile("sequence", "Per cycle")
-        self.total_tile = MetricTile("check", "Total parts")
-        self.files_tile = MetricTile("file", "Valid files")
-        for tile in (self.per_cycle_tile, self.total_tile, self.files_tile):
+        self.parts_tile = MetricTile("check", "Total parts")
+        self.time_tile = MetricTile("sequence", "Estimated time")
+        self.fil_tile = MetricTile("file", "Filament")
+        self.time_tile.setToolTip("Sum of the slicer estimates of each part. Transitions, "
+                                  "heating and ejection are not included.")
+        for tile in (self.parts_tile, self.time_tile, self.fil_tile):
             summary.addWidget(tile, 1)
         content.addLayout(summary)
 
@@ -114,9 +122,10 @@ class SequencePage(QWidget):
         self.formula = label("", "Muted")
         row.addWidget(self.formula, 1)
         self.save_btn = Button("Save series", "save", "outlined")
-        self.save_btn.setToolTip(f"Write {SERIE_CSV_NAME} in the source folder")
+        self.save_btn.setToolTip(f"Write {SERIE_CSV_NAME} in the source folder (Ctrl+S)")
         self.save_btn.clicked.connect(self.save_series)
         self.generate_btn = Button("Generate G-code", "generate", "filled")
+        self.generate_btn.setToolTip("Generate G-code (Ctrl+G)")
         self.generate_btn.clicked.connect(self.generate_gcode)
         row.addWidget(self.save_btn)
         row.addWidget(self.generate_btn)
@@ -126,120 +135,122 @@ class SequencePage(QWidget):
 
     # ================================================================ folder
 
+    @property
+    def selected_folder(self) -> Path | None:
+        return self.loaded.folder if self.loaded else None
+
+    @property
+    def valid_files(self) -> list[Path]:
+        return self.loaded.valid_files if self.loaded else []
+
     def select_folder(self) -> None:
         start = str(self.selected_folder) if self.selected_folder else ""
         folder = QFileDialog.getExistingDirectory(self, "Select folder", start)
         if folder:
             self.load_folder(Path(folder))
 
-    @staticmethod
-    def _scan_gcode_files(folder: Path) -> list[Path]:
-        return sorted(
-            f for f in folder.glob("*")
-            if f.is_file() and f.suffix.lower() in GCODE_EXTENSIONS
-        )
-
     def load_folder(self, folder: Path, show_report: bool = True) -> bool:
-        """Scan, validate and load a folder (same rules as version 1.x)."""
-        gcode_files = self._scan_gcode_files(folder)
-        if not gcode_files:
-            dialogs.error(self, "No G-code files",
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            loaded = series.load_folder(folder)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if loaded is None:
+            dialogs.error(self.window(), "No G-code files",
                           f"No .gcode, .gco or .g file was found in:\n{folder}")
             return False
-
-        self.selected_folder = folder
-        self.issues = check_files(gcode_files)
-        invalid_paths = {issue.path for issue in self.issues}
-        self.valid_files = [f for f in gcode_files if f not in invalid_paths]
-        self.invalid_files = [f for f in gcode_files if f in invalid_paths]
-
-        csv_config = None
-        self.csv_errors = []
-        csv_path = folder / SERIE_CSV_NAME
-        if csv_path.exists():
-            try:
-                csv_config = csv_parser.parse_serie_csv(csv_path)
-                valid_names = {f.name for f in self.valid_files}
-                invalid_names = {f.name for f in self.invalid_files}
-                missing, excluded, kept = [], [], []
-                for item in csv_config.items:
-                    if item.filename in valid_names:
-                        kept.append(item)
-                    elif item.filename in invalid_names:
-                        excluded.append(item.filename)
-                    else:
-                        missing.append(item.filename)
-                csv_config = csv_parser.SerieConfig(cycles=csv_config.cycles, items=kept)
-                if missing:
-                    self.csv_errors.append(("Listed in serie.csv but not found", missing))
-                if excluded:
-                    self.csv_errors.append(("Listed in serie.csv but tag-invalid", excluded))
-            except csv_parser.CSVFormatError as exc:
-                csv_config = None
-                self.csv_errors.append(("serie.csv format error", [str(exc)]))
-
-        self._populate(csv_config)
+        self.loaded = loaded
+        if loaded.csv_config:
+            self.cycles.setValue(min(loaded.csv_config.cycles, MAX_CYCLES))
+        self.table.set_rows(loaded.rows(), loaded.metas)
+        self.stack.setCurrentWidget(self.table)
         self._update_folder_card()
-        if show_report and (self.issues or self.csv_errors):
-            self._show_report()
-        elif not self.issues and not self.csv_errors:
-            self.message.emit(f"{len(self.valid_files)} valid file(s) loaded")
+        if show_report and (loaded.issues or loaded.csv_errors):
+            self.show_report()
+        elif not loaded.issues and not loaded.csv_errors:
+            self.message.emit(f"{len(loaded.valid_files)} valid file(s) loaded")
         return True
 
-    def _populate(self, csv_config: csv_parser.SerieConfig | None) -> None:
-        csv_map: dict[str, int] = {}
-        ordered: list[Path] = []
-        if csv_config:
-            for csv_item in csv_config.items:
-                csv_map[csv_item.filename] = csv_item.occurrences
-                for f in self.valid_files:
-                    if f.name == csv_item.filename:
-                        ordered.append(f)
-                        break
-            self.cycles.setValue(min(csv_config.cycles, MAX_CYCLES))
-        for f in self.valid_files:
-            if f not in ordered:
-                ordered.append(f)
-        self.table.set_rows([(f, csv_map.get(f.name, 0)) for f in ordered])
-        self.stack.setCurrentWidget(self.table)
+    def _used_metas(self) -> list[gcode_meta.FileMeta]:
+        if not self.loaded:
+            return []
+        return [self.loaded.metas.get(p) or gcode_meta.FileMeta(path=p)
+                for p, count in self.table.rows() if count > 0]
+
+    def refresh_warnings(self) -> None:
+        """Re-check compatibility (selection or transition changed)."""
+        _name, transition = self._current_transition()
+        used = self._used_metas()
+        self.compat = gcode_meta.check_compatibility(used, transition) if used else []
+        if self.compat:
+            self.warning_pill.set_state(f"{len(self.compat)} warning(s)", False)
+            self.warning_pill.show()
+        else:
+            self.warning_pill.hide()
+        self._update_report_button()
 
     def _update_folder_card(self) -> None:
-        self.folder_card.set_subtitle(str(self.selected_folder) if self.selected_folder
-                                      else "No folder selected")
-        problems = len(self.issues) + sum(len(i) for _, i in self.csv_errors)
-        if self.selected_folder is None:
+        loaded = self.loaded
+        self.folder_card.set_subtitle(str(loaded.folder) if loaded else "No folder selected")
+        if loaded is None:
             self.status_pill.hide()
-        elif self.issues:
-            self.status_pill.set_state(f"{len(self.issues)} excluded", False)
-            self.status_pill.show()
         else:
-            self.status_pill.set_state("All files valid", True)
+            total = len(loaded.valid_files) + len(loaded.invalid_files)
+            if loaded.invalid_files:
+                self.status_pill.set_state(f"{len(loaded.valid_files)}/{total} valid", False)
+            else:
+                self.status_pill.set_state(f"{total} valid", True)
             self.status_pill.show()
-        self.report_btn.setVisible(problems > 0)
-        self.files_tile.set_value(
-            f"{len(self.valid_files)}" + (f" / {len(self.valid_files) + len(self.invalid_files)}"
-                                          if self.invalid_files else ""))
+        self.refresh_warnings()
 
-    def _show_report(self) -> None:
-        dialogs.ValidationReportDialog(self.window(), self.issues, self.csv_errors).exec()
+    def _update_report_button(self) -> None:
+        loaded = self.loaded
+        problems = bool(self.compat) or bool(loaded and (loaded.issues or loaded.csv_errors))
+        self.report_btn.setVisible(problems)
+
+    def show_report(self) -> None:
+        loaded = self.loaded
+        dialogs.ValidationReportDialog(
+            self.window(), loaded.issues if loaded else [],
+            loaded.csv_errors if loaded else [], self.compat).exec()
 
     # ================================================================ totals
 
+    def _on_table_changed(self) -> None:
+        self._update_totals()
+        self.refresh_warnings()
+
     def _update_totals(self) -> None:
-        per_cycle = self.table.parts_per_cycle()
         cycles = self.cycles.value()
-        total = per_cycle * cycles
-        self.per_cycle_tile.set_value(str(per_cycle))
-        self.total_tile.set_value(str(total))
-        if not self.selected_folder:
-            self.files_tile.set_value("0")
+        metas = self.loaded.metas if self.loaded else {}
+        rows = [(metas.get(p) or gcode_meta.FileMeta(path=p), c) for p, c in self.table.rows()]
+        t = gcode_meta.totals(rows, cycles)
+        per_cycle = self.table.parts_per_cycle()
+        self.parts_tile.set_value(str(t.parts), f"{per_cycle} per cycle" if per_cycle else None)
+        if t.parts == 0:
+            self.time_tile.set_value("—")
+            self.fil_tile.set_value("—")
+        else:
+            self.time_tile.set_value(
+                gcode_meta.format_duration(t.time_s),
+                f"No estimate in {len(t.missing_time)} file(s)" if t.missing_time else None)
+            price = settings.load_options()["filament_price_per_kg"]
+            if t.missing_filament:
+                detail = f"No weight in {len(t.missing_filament)} file(s)"
+            else:
+                detail = cost_text(t.filament_g, price)
+            self.fil_tile.set_value(gcode_meta.format_mass(t.filament_g), detail)
         if per_cycle:
             self.formula.setText(
-                f"{cycles} cycle{'s' if cycles > 1 else ''} × {per_cycle} parts = {total} parts")
+                f"{cycles} cycle{'s' if cycles > 1 else ''} × {per_cycle} parts = {t.parts} parts")
         else:
             self.formula.setText("Set at least one occurrence to generate a series."
                                  if self.valid_files else "")
         self.generate_btn.setEnabled(bool(self.valid_files) and per_cycle > 0)
+
+    def refresh_estimates(self) -> None:
+        """Re-read the price setting (called when it changes)."""
+        self._update_totals()
 
     # ================================================================ serie.csv
 
@@ -258,7 +269,7 @@ class SequencePage(QWidget):
         try:
             written = csv_parser.write_serie_csv(target / SERIE_CSV_NAME, config)
         except (csv_parser.CSVFormatError, OSError) as exc:
-            dialogs.error(self, "Series not saved", str(exc))
+            dialogs.error(self.window(), "Series not saved", str(exc))
             return
         self.message.emit(f"Series saved to {written.name}")
 
@@ -266,7 +277,7 @@ class SequencePage(QWidget):
 
     def generate_gcode(self) -> None:
         if not self.valid_files:
-            dialogs.error(self, "Nothing to generate", "No valid G-code file is loaded.")
+            dialogs.error(self.window(), "Nothing to generate", "No valid G-code file is loaded.")
             return
         cycles = max(1, self.cycles.value())
         valid = {str(f): f for f in self.valid_files}
@@ -274,24 +285,29 @@ class SequencePage(QWidget):
                  for path, count in self.table.rows()
                  if count > 0 and str(path) in valid]
         if not items:
-            dialogs.error(self, "Nothing to generate",
+            dialogs.error(self.window(), "Nothing to generate",
                           "No parts selected: all occurrences are 0.")
             return
         transition = self._get_transition()
         if transition is None:
             return
+        self.refresh_warnings()
         plan = ExecutionPlan(mode="normal", repetitions=cycles, items=items)
+        metas = self.loaded.metas
+        part_metas = [metas.get(p) or gcode_meta.FileMeta(path=p)
+                      for p, _cycle in sequencer.expand(plan)]
+        preset_name, _ = self._current_transition()
 
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            content = sequencer.compose(plan, transition)
-        except Exception as exc:  # noqa: BLE001 - shown to the user as is.
-            QApplication.restoreOverrideCursor()
-            dialogs.error(self, "Composition failed", str(exc))
+        dlg = GenerateDialog(self.window(), part_metas, self.compat, preset_name)
+        dlg.exec()
+        if dlg.result_key != "generate":
             return
-        QApplication.restoreOverrideCursor()
+        dlg.remember_options()
+        options = dlg.options()
 
-        start = str((self.selected_folder or Path.home()) / "serie.gcode")
+        default_name = "serie.gcode" if options.start_part == 1 else \
+            f"serie_from_part_{options.start_part}.gcode"
+        start = str((self.selected_folder or Path.home()) / default_name)
         target, _ = QFileDialog.getSaveFileName(
             self, "Save compiled G-code", start,
             "G-code (*.gcode *.gco *.g);;All files (*)")
@@ -300,17 +316,37 @@ class SequencePage(QWidget):
         out = Path(target)
         if not out.suffix:
             out = out.with_suffix(".gcode")
-        try:
-            out.write_text(content, encoding="utf-8")
-        except OSError as exc:
-            dialogs.error(self, "Save failed", str(exc))
-            return
 
-        total = sequencer.count_parts(plan)
+        total = len(part_metas) - options.start_part + 1
+        progress = QProgressDialog("Writing G-code…", "Cancel", 0, total, self.window())
+        progress.setWindowTitle("Generate G-code")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(400)
+        progress.setValue(0)
+
+        def on_progress(done: int, _total: int) -> bool:
+            progress.setValue(done)
+            QApplication.processEvents()
+            return not progress.wasCanceled()
+
+        try:
+            sequencer.write_gcode(out, plan, transition, options, on_progress)
+        except sequencer.Cancelled:
+            progress.close()
+            self.message.emit("Generation cancelled: no file written")
+            return
+        except Exception as exc:  # noqa: BLE001 - shown to the user as is.
+            progress.close()
+            dialogs.error(self.window(), "Generation failed", str(exc))
+            return
+        progress.close()
+
         self.generated.emit(plan, out)
         choice = dialogs.ask(
             self.window(), "G-code generated",
-            f"{out.name}\n{total} parts · {cycles} cycle{'s' if cycles > 1 else ''}\n\n"
+            f"{out.name}\n{total} parts"
+            + (f" (from part {options.start_part})" if options.start_part > 1 else "")
+            + f" · {cycles} cycle{'s' if cycles > 1 else ''}\n\n"
             "Review the whole file (header, bodies, transitions, footer) before "
             "sending it to the printer.",
             [("show", "Show in folder", "outlined"), ("done", "Done", "filled")],
