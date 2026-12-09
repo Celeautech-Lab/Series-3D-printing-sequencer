@@ -4,3 +4,23 @@ build/
 dist/
 *.spec
 *.gcode
+*.tar.gz
+screenshots/
+.venv/
+venv/
+
+# Secrets & credentials: never commit them
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.secret
+secrets/
+
+# IDEs & OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

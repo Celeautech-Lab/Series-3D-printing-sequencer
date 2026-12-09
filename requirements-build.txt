@@ -1,0 +1,4 @@
+# Packaging only (not needed to run from source).
+pyinstaller==6.22.3
+# Converts assets/icon/app_icon.png to .ico / .icns during the build.
+pillow>=11

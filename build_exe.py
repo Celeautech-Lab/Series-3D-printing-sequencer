@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Build the application with PyInstaller on Windows, Linux, or macOS.
 
-Run from the repository root, for example::
+Run from the repository root after installing the dependencies::
 
-    python build_exe.py --asset PrintSeriesGenerator-Linux-x64
+    python -m pip install -r requirements.txt -r requirements-build.txt
+    python build_exe.py --asset PrintSeriesGenerator-Linux
 
-The asset name defaults to a platform-appropriate name when ``--asset`` is
-omitted.  macOS produces a ``.app`` bundle inside a ``.tar.gz`` archive;
-Windows and Linux produce a single executable.
+The asset name defaults to the CI name of the host platform. Windows and
+Linux produce a single executable; macOS produces a ``.app`` bundle inside a
+``.tar.gz`` archive. Build on the target OS: this is not a cross-compiler.
 """
 from __future__ import annotations
 
@@ -19,81 +20,70 @@ import sys
 import tarfile
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "src"
 ENTRY_POINT = SRC / "main.py"
 SETTINGS = SRC / "settings.json"
+ASSETS = ROOT / "assets"
+APP_ICON = ASSETS / "icon" / "app_icon.png"
 DIST = ROOT / "dist"
 BUILD = ROOT / "build"
+MAC_APP_NAME = "PrintSeriesGenerator"
+BUNDLE_ID = "com.celeautech.printseriesgenerator"
 
 
 def default_asset() -> str:
-    """Return the default CI asset name for the host platform."""
     if sys.platform == "win32":
-        return "PrintSeriesGenerator-Windows-x64.exe"
+        return "PrintSeriesGenerator-Windows.exe"
     if sys.platform == "darwin":
         return "PrintSeriesGenerator-macOS-AppleSilicon"
-    return "PrintSeriesGenerator-Linux-x64"
+    return "PrintSeriesGenerator-Linux"
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--asset",
-        default=default_asset(),
-        help="Output asset name (defaults to the current platform).",
-    )
+    parser.add_argument("--asset", default=default_asset(),
+                        help="Output asset name (defaults to the current platform).")
     return parser.parse_args()
 
 
-def remove_previous_builds() -> None:
-    """Remove PyInstaller's prior build products before starting."""
-    shutil.rmtree(BUILD, ignore_errors=True)
-    shutil.rmtree(DIST, ignore_errors=True)
-
-
 def build(asset: str) -> Path:
-    if not ENTRY_POINT.is_file():
-        raise FileNotFoundError(f"Missing entry point: {ENTRY_POINT}")
-    if not SETTINGS.is_file():
-        raise FileNotFoundError(f"Missing settings file: {SETTINGS}")
+    for required in (ENTRY_POINT, SETTINGS, APP_ICON):
+        if not required.is_file():
+            raise FileNotFoundError(f"Missing file: {required}")
 
     is_macos = sys.platform == "darwin"
-    output_name = Path(asset).stem if sys.platform == "win32" else asset
-    data_separator = os.pathsep  # ';' on Windows, ':' on Unix.
-    mode = "--onedir" if is_macos else "--onefile"
+    is_windows = sys.platform == "win32"
+    name = MAC_APP_NAME if is_macos else (Path(asset).stem if is_windows else asset)
+    sep = os.pathsep  # ';' on Windows, ':' elsewhere.
 
     command = [
-        sys.executable,
-        "-m",
-        "PyInstaller",
-        "--noconfirm",
-        "--clean",
-        mode,
-        "--windowed",
-        "--name",
-        output_name,
-        "--paths",
-        "src",
-        "--add-data",
-        f"src/settings.json{data_separator}src",
-        "src/main.py",
+        sys.executable, "-m", "PyInstaller",
+        "--noconfirm", "--clean", "--windowed",
+        "--onedir" if is_macos else "--onefile",
+        "--name", name,
+        "--paths", str(SRC),
+        "--add-data", f"{SETTINGS}{sep}.",
+        "--add-data", f"{ASSETS}{sep}assets",
+        "--exclude-module", "tkinter",
     ]
+    if is_windows or is_macos:
+        command += ["--icon", str(APP_ICON)]  # Converted by Pillow.
+    if is_macos:
+        command += ["--osx-bundle-identifier", BUNDLE_ID]
+    command.append(str(ENTRY_POINT))
     subprocess.run(command, cwd=ROOT, check=True)
 
     if is_macos:
-        app_bundle = DIST / f"{output_name}.app"
-        archive = DIST / f"{asset}.tar.gz"
+        app_bundle = DIST / f"{name}.app"
         if not app_bundle.is_dir():
             raise FileNotFoundError(f"PyInstaller did not create {app_bundle}")
+        archive = DIST / f"{asset}.tar.gz"
         with tarfile.open(archive, "w:gz") as tar:
             tar.add(app_bundle, arcname=app_bundle.name)
         return archive
 
-    executable = DIST / output_name
-    if sys.platform == "win32" and executable.suffix.lower() != ".exe":
-        executable = executable.with_suffix(".exe")
+    executable = DIST / (f"{name}.exe" if is_windows else name)
     if not executable.is_file():
         raise FileNotFoundError(f"PyInstaller did not create {executable}")
     return executable
@@ -101,14 +91,14 @@ def build(asset: str) -> Path:
 
 def main() -> int:
     args = parse_args()
-    remove_previous_builds()
+    shutil.rmtree(BUILD, ignore_errors=True)
+    shutil.rmtree(DIST, ignore_errors=True)
     try:
         output = build(args.asset)
         print(f"Created {output.relative_to(ROOT)}")
         return 0
     finally:
-        # PyInstaller's intermediate directory is not a release artifact.
-        shutil.rmtree(BUILD, ignore_errors=True)
+        shutil.rmtree(BUILD, ignore_errors=True)  # Intermediate files only.
 
 
 if __name__ == "__main__":

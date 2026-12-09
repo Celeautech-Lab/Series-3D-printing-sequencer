@@ -1,37 +1,36 @@
-"""Persistent storage for the inter-part transition G-code.
+"""Persistent user settings: inter-part transition G-code and theme.
 
-A frozen PyInstaller application must not write beside ``__file__``: in a
-one-file build that location is a temporary extraction directory.  Frozen
-builds therefore read/write ``settings.json`` beside the executable, while
-source runs continue to use ``src/settings.json``.
+Settings are stored in the per-user configuration folder of the OS, never
+beside the executable (read-only inside a macOS ``.app`` or ``Program Files``,
+temporary inside a PyInstaller one-file build) and never in the repository:
+
+* Windows: ``%APPDATA%\\CeleauTech\\PrintSeriesGenerator\\settings.json``
+* macOS:   ``~/Library/Application Support/CeleauTech/PrintSeriesGenerator/settings.json``
+* Linux:   ``$XDG_CONFIG_HOME/celeautech/print-series-generator/settings.json``
+  (``~/.config`` when ``XDG_CONFIG_HOME`` is unset)
+
+The file holds no personal data: only the transition text and the theme.
+A ``settings.json`` written by version 1.x (beside the executable, or in
+``src/`` for source runs) is read once as a fallback, so an existing custom
+transition is kept; the next save writes to the new location.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
+try:
+    from .resources import SRC_DIR, bundle_root, is_frozen
+except ImportError:  # Supports execution with ``src`` on ``sys.path``.
+    from resources import SRC_DIR, bundle_root, is_frozen
 
-def _bundled_settings_candidates() -> list[Path]:
-    """Return possible read-only settings locations inside a PyInstaller bundle."""
-    meipass = getattr(sys, "_MEIPASS", None)
-    if not meipass:
-        return []
-    root = Path(meipass)
-    return [root / "settings.json", root / "src" / "settings.json"]
-
-
-if getattr(sys, "frozen", False):
-    # Persistent location for both --onefile and --onedir builds.
-    SETTINGS_FILE = Path(sys.executable).resolve().parent / "settings.json"
-    _DEFAULT_SETTINGS_FILES = _bundled_settings_candidates()
-else:
-    SETTINGS_FILE = Path(__file__).with_name("settings.json")
-    _DEFAULT_SETTINGS_FILES = [SETTINGS_FILE]
-
-# Backwards-compatible name used by earlier versions.
-SETTINGS_PATH = SETTINGS_FILE
+FILE_NAME = "settings.json"
+THEMES = ("system", "light", "dark")
+DEFAULT_THEME = "system"
 
 DEFAULT_TRANSITION = """; --- BELT TRANSITION ---
 G91
@@ -43,38 +42,124 @@ G28
 ; --- END BELT TRANSITION ---"""
 
 
-def _read_settings(path: Path) -> str | None:
+# ----------------------------------------------------------------------------
+# Locations
+# ----------------------------------------------------------------------------
+
+def user_config_dir() -> Path:
+    """Per-user configuration folder of this application."""
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA")
+        root = Path(base) if base else Path.home() / "AppData" / "Roaming"
+        return root / "CeleauTech" / "PrintSeriesGenerator"
+    if sys.platform == "darwin":
+        return (
+            Path.home() / "Library" / "Application Support"
+            / "CeleauTech" / "PrintSeriesGenerator"
+        )
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    root = Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".config"
+    return root / "celeautech" / "print-series-generator"
+
+
+def settings_path() -> Path:
+    return user_config_dir() / FILE_NAME
+
+
+def _legacy_paths() -> list[Path]:
+    """Locations used by version 1.x, read only as a migration fallback."""
+    if is_frozen():
+        return [Path(sys.executable).resolve().parent / FILE_NAME]
+    return [SRC_DIR / FILE_NAME]
+
+
+def _bundled_default_paths() -> list[Path]:
+    """Read-only defaults shipped with the application."""
+    if is_frozen():
+        root = bundle_root()
+        return [root / FILE_NAME, root / "src" / FILE_NAME]
+    return [SRC_DIR / FILE_NAME]
+
+
+# ----------------------------------------------------------------------------
+# Low-level JSON access
+# ----------------------------------------------------------------------------
+
+def _read(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    value = data.get("transition_gcode") if isinstance(data, dict) else None
-    return value if isinstance(value, str) else None
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write(values: dict) -> None:
+    """Merge ``values`` into the user settings file (atomic replace)."""
+    path = settings_path()
+    data = _read(path)
+    data.update(values)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".settings-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _first_string(paths: list[Path], key: str) -> str | None:
+    for path in paths:
+        value = _read(path).get(key)
+        if isinstance(value, str):
+            return value
+    return None
+
+
+# ----------------------------------------------------------------------------
+# Transition G-code
+# ----------------------------------------------------------------------------
+
+def default_transition() -> str:
+    """Bundled default transition (falls back to the built-in constant)."""
+    value = _first_string(_bundled_default_paths(), "transition_gcode")
+    return value if value is not None else DEFAULT_TRANSITION
 
 
 def load_transition() -> str:
-    """Return external settings, bundled defaults, or the built-in default."""
-    # In a frozen app, an existing file beside the executable always wins.
-    paths = [SETTINGS_FILE]
-    if getattr(sys, "frozen", False):
-        paths.extend(path for path in _DEFAULT_SETTINGS_FILES if path != SETTINGS_FILE)
-    for path in paths:
-        value = _read_settings(path)
-        if value is not None:
-            return value
-    return DEFAULT_TRANSITION
+    """User transition, else a 1.x transition, else the bundled default."""
+    paths = [settings_path()]
+    paths += [p for p in _legacy_paths() if p not in paths]
+    value = _first_string(paths, "transition_gcode")
+    return value if value is not None else default_transition()
 
 
 def save_transition(gcode: str) -> None:
-    """Persist transition G-code beside the executable or source module."""
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(
-        json.dumps({"transition_gcode": gcode}, indent=2, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    _write({"transition_gcode": gcode})
 
 
 def reset_transition() -> str:
     """Restore and persist the default transition G-code."""
-    save_transition(DEFAULT_TRANSITION)
-    return DEFAULT_TRANSITION
+    default = default_transition()
+    save_transition(default)
+    return default
+
+
+# ----------------------------------------------------------------------------
+# Theme
+# ----------------------------------------------------------------------------
+
+def load_theme() -> str:
+    value = _read(settings_path()).get("theme")
+    return value if value in THEMES else DEFAULT_THEME
+
+
+def save_theme(theme: str) -> None:
+    if theme not in THEMES:
+        raise ValueError(f"unknown theme: {theme!r}")
+    _write({"theme": theme})

@@ -1,2 +1,2 @@
-# Runtime dependencies: none (Python standard library only).
-# tkinter/Tk must be installed by the operating system for the GUI.
+# Runtime dependency: Qt for Python (essential modules only: Core, Gui, Widgets).
+PySide6-Essentials==6.12.1
