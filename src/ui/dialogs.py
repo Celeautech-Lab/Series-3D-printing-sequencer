@@ -119,7 +119,8 @@ class ValidationReportDialog(Dialog):
     """Excluded G-code files and serie.csv problems."""
 
     def __init__(self, parent: QWidget | None, issues: list,
-                 csv_errors: list[tuple[str, list[str]]], compat: list | None = None):
+                 csv_errors: list[tuple[str, list[str]]], compat: list | None = None,
+                 on_tag=None):
         compat = compat or []
         total = len(issues) + sum(len(items) for _, items in csv_errors) + len(compat)
         super().__init__(parent, "Validation report", "warning", width=560)
@@ -156,6 +157,10 @@ class ValidationReportDialog(Dialog):
 
         self.add_button("doc", "Documentation", "text", "open", left=True,
                         closes=False, on_click=lambda: open_url(app_info.DOC_URL))
+        if on_tag is not None and issues:
+            # Closes the report first, then opens the tagging dialog.
+            self.add_button("tag", "Tag files…", "outlined", "tag", left=False)
+            self.finished.connect(lambda _r: on_tag() if self.result_key == "tag" else None)
         self.add_button("ok", "OK", "filled", default=True)
 
     @staticmethod

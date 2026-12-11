@@ -60,7 +60,7 @@ class CliTest(unittest.TestCase):
         self.assertIn("Parts: 6 (2 cycles)", out)
         self.assertIn("Estimated time: 1h 00m", out)
         self.assertIn("Filament: 15 g", out)
-        self.assertIn("Compatibility: OK", out)
+        self.assertIn("Checks: OK", out)
 
     def test_generate_and_overwrite_guard(self):
         target = self.dir / "out.gcode"
@@ -83,6 +83,29 @@ class CliTest(unittest.TestCase):
         code, _ = self.run_cli(*args, "--force", "--no-markers")
         self.assertEqual(code, 0)
         self.assertNotIn("; PART", target.read_text(encoding="utf-8"))
+
+    def test_split_trace_and_sheet(self):
+        settings.save_presets([("Belt", "G28")], "Belt")
+        settings.save_duration("Belt", 60)
+        settings.save_options(startup_s=300, filament_price_per_kg=20.0)
+        target = self.dir / "s.gcode"
+        code, out = self.run_cli("generate", str(self.src), "-o", str(target), "--split-max-g", "10")
+        self.assertEqual(code, 0, out)
+        files = sorted(p.name for p in self.dir.glob("s_*of*.gcode"))
+        self.assertEqual(files, ["s_1of2.gcode", "s_2of2.gcode"])
+        first = (self.dir / "s_1of2.gcode").read_text(encoding="utf-8")
+        self.assertTrue(first.startswith("; Print Series Generator "))
+        self.assertIn("; output file: 1/2, parts 1-4 of 6", first)
+        self.assertNotIn(str(self.dir), first)
+        self.assertIn("Estimated time: 1h 16m", out)  # 6 × (10 min + 1 min) + 2 × 5 min
+        code, out = self.run_cli("generate", str(self.src), "-o", str(target), "--split-max-g", "10")
+        self.assertEqual(code, cli.EXIT_EXISTS)
+        sheet = self.dir / "sheet.csv"
+        code, out = self.run_cli("sheet", str(self.src), "-o", str(sheet))
+        self.assertEqual(code, 0, out)
+        self.assertIn("A.gcode", sheet.read_text(encoding="utf-8"))
+        code, _ = self.run_cli("sheet", str(self.src), "-o", str(self.dir / "x.pdf"))
+        self.assertEqual(code, cli.EXIT_ERROR)
 
     def test_generate_requires_csv(self):
         (self.src / "serie.csv").unlink()

@@ -13,6 +13,9 @@ Options (all off by default, which gives exactly the output of version 1.x
 for a transition without variables):
   - start_part:     resume a series at part N (1-based); the header is taken
                     from the file of part N.
+  - end_part:       stop after part M (used to split a series into several
+                    files); the footer is taken from the file of part M.
+  - comments:       comment lines written before the header (traceability).
   - part_markers:   a comment ``; PART i/N - name - cycle c/C`` before each body.
   - progress_m117:  an ``M117 Part i/N`` display message before each body.
 
@@ -23,6 +26,7 @@ Any other text between braces is left untouched.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import tempfile
 from collections.abc import Callable, Iterator
@@ -47,8 +51,10 @@ class GcodeParts:
 @dataclass
 class ComposeOptions:
     start_part: int = 1
+    end_part: int | None = None
     part_markers: bool = False
     progress_m117: bool = False
+    comments: list[str] | None = None
 
 
 class Cancelled(Exception):
@@ -121,6 +127,9 @@ def iter_lines(plan, transition: str, options: ComposeOptions | None = None,
     total = len(parts)
     if not 1 <= options.start_part <= total:
         raise ValueError(f"start part must be between 1 and {total}")
+    last = total if options.end_part is None else options.end_part
+    if not options.start_part <= last <= total:
+        raise ValueError(f"end part must be between {options.start_part} and {total}")
     first = options.start_part - 1
 
     # Bodies of each distinct file are read once.
@@ -129,13 +138,15 @@ def iter_lines(plan, transition: str, options: ComposeOptions | None = None,
         if item.count > 0 and item.path not in bodies:
             bodies[item.path] = split_gcode(item.path).body
     header = split_gcode(parts[first][0]).header
-    footer = split_gcode(parts[-1][0]).footer
+    footer = split_gcode(parts[last - 1][0]).footer
     has_variables = any("{" + v + "}" in transition for v in TRANSITION_VARIABLES)
     static_transition = transition.splitlines()
 
+    for comment in options.comments or ():
+        yield comment if comment.startswith(";") else "; " + comment
     yield from header
     yield BODYSTART_TAG
-    for index in range(first, total):
+    for index in range(first, last):
         path, cycle = parts[index]
         number = index + 1
         if options.part_markers:
@@ -151,7 +162,7 @@ def iter_lines(plan, transition: str, options: ComposeOptions | None = None,
         else:
             yield from static_transition
         if on_part is not None:
-            on_part(number - first, total - first)
+            on_part(number - first, last - first)
     yield BODYEND_TAG
     yield from footer
 
@@ -199,3 +210,91 @@ def write_gcode(target: Path, plan, transition: str,
             pass
         raise
     return written
+
+
+def write_series(targets: list[Path], ranges: list[tuple[int, int]], plan, transition: str,
+                 base: ComposeOptions,
+                 comments_for: Callable[[int, int, ComposeOptions], list[str]] | None = None,
+                 progress: Callable[[int, int], bool | None] | None = None) -> list[Path]:
+    """Write one file per (first, last) part range, all or nothing.
+
+    Every file is written to a temporary name first; the targets are only
+    replaced once all of them are complete, so a cancel or an error leaves
+    the folder as it was. ``progress(done, total)`` counts parts over all files.
+    """
+    if len(targets) != len(ranges) or not targets:
+        raise ValueError("one target per part range is required")
+    total = sum(last - first + 1 for first, last in ranges)
+    done_before = 0
+    temps: list[tuple[str, Path]] = []
+    try:
+        for index, ((first, last), target) in enumerate(zip(ranges, targets), start=1):
+            opts = ComposeOptions(start_part=first, end_part=last,
+                                  part_markers=base.part_markers,
+                                  progress_m117=base.progress_m117)
+            if comments_for is not None:
+                opts.comments = comments_for(index, len(targets), opts)
+
+            def on_part(done: int, _count: int, offset=done_before) -> None:
+                if progress is not None and progress(offset + done, total) is False:
+                    raise Cancelled()
+
+            fd, tmp = tempfile.mkstemp(prefix=".psg-", suffix=".tmp", dir=Path(target).parent)
+            temps.append((tmp, Path(target)))
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+                buffer: list[str] = []
+                for line in iter_lines(plan, transition, opts, on_part):
+                    buffer.append(line)
+                    if len(buffer) >= 4096:
+                        handle.write("\n".join(buffer) + "\n")
+                        buffer.clear()
+                if buffer:
+                    handle.write("\n".join(buffer) + "\n")
+            done_before += last - first + 1
+        for tmp, target in temps:
+            os.replace(tmp, target)
+    except BaseException:
+        for tmp, _target in temps:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        raise
+    return [t for _tmp, t in temps]
+
+
+def file_digest(path: Path) -> str:
+    """First 16 hex digits of the SHA-256 of a file."""
+    h = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()[:16]
+
+
+def traceability_lines(plan, transition: str, preset: str, options: ComposeOptions,
+                       version: str, file_index: int = 1, file_count: int = 1,
+                       generated: str | None = None) -> list[str]:
+    """Comment block describing how a file was produced.
+
+    File names and SHA-256 digests only: no folder path, no user data.
+    """
+    total = count_parts(plan)
+    last = options.end_part or total
+    lines = [
+        f"; Print Series Generator {version}",
+        f"; generated: {generated}" if generated else None,
+        f"; output file: {file_index}/{file_count}, parts {options.start_part}-{last} of {total}",
+        f"; cycles: {plan.repetitions}",
+        f"; transition preset: {preset} (sha256 "
+        f"{hashlib.sha256(transition.encode('utf-8')).hexdigest()[:16]})",
+        f"; options: part_markers={options.part_markers} progress_m117={options.progress_m117}",
+    ]
+    seen = set()
+    for item in plan.items:
+        if item.count > 0 and item.path not in seen:
+            seen.add(item.path)
+            lines.append(f"; source: {item.path.name} x{item.count} per cycle "
+                         f"sha256 {file_digest(item.path)}")
+    lines.append("; ----")
+    return [line for line in lines if line]

@@ -9,8 +9,8 @@ temporary inside a PyInstaller one-file build) and never in the repository:
 * Linux:   ``$XDG_CONFIG_HOME/celeautech/print-series-generator/settings.json``
   (``~/.config`` when ``XDG_CONFIG_HOME`` is unset)
 
-The file holds no personal data: transition presets, theme, generation
-options and an optional filament price.
+The file holds no personal data: transition presets (with their measured
+duration), theme, generation options, costs and machine limits.
 A ``settings.json`` written by version 1.x (beside the executable, or in
 ``src/`` for source runs) is read once as a fallback, so an existing custom
 transition is kept; the next save writes to the new location.
@@ -161,14 +161,43 @@ def load_presets() -> tuple[list[tuple[str, str]], str]:
     return presets, active if active in names else names[0]
 
 
-def save_presets(presets: list[tuple[str, str]], active: str) -> None:
+def load_durations() -> dict[str, float]:
+    """Measured duration (s) of each preset's transition, when set."""
+    raw = _read(settings_path()).get("transitions")
+    out: dict[str, float] = {}
+    if isinstance(raw, list):
+        for entry in raw:
+            if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+                value = entry.get("duration_s")
+                if _positive(value):
+                    out[entry["name"]] = float(value)
+    return out
+
+
+def save_presets(presets: list[tuple[str, str]], active: str,
+                 durations: dict[str, float | None] | None = None) -> None:
+    """Write the presets. Durations not given are kept (renamed presets lose theirs)."""
     names = [n for n, _ in presets]
     if not presets or len(set(names)) != len(names) or active not in names:
         raise ValueError("invalid transition presets")
-    _write({
-        "transitions": [{"name": n, "gcode": g} for n, g in presets],
-        "active_transition": active,
-    })
+    merged: dict[str, float | None] = dict(load_durations())
+    merged.update(durations or {})
+    entries = []
+    for name, gcode in presets:
+        entry: dict = {"name": name, "gcode": gcode}
+        if _positive(merged.get(name)):
+            entry["duration_s"] = float(merged[name])
+        entries.append(entry)
+    _write({"transitions": entries, "active_transition": active})
+
+
+def save_duration(name: str, seconds: float | None) -> None:
+    presets, active = load_presets()
+    if name not in (n for n, _ in presets):
+        raise KeyError(name)
+    durations: dict[str, float | None] = dict(load_durations())
+    durations[name] = seconds if _positive(seconds) else None
+    save_presets(presets, active, durations)
 
 
 def load_transition(name: str | None = None) -> str:
@@ -198,22 +227,46 @@ def reset_transition() -> str:
 # Generation options
 # ----------------------------------------------------------------------------
 
-OPTION_DEFAULTS = {
+BOOL_OPTIONS = {
     "part_markers": True,       # comments only: no machine effect
     "progress_m117": False,     # M117 needs display support in the firmware
-    "filament_price_per_kg": None,
+    "traceability": True,       # comment block with version, options, file hashes
+    "split_enabled": False,     # split the output into several files
 }
+NUMBER_OPTIONS = (              # positive numbers, None = not set
+    "filament_price_per_kg",
+    "machine_rate_per_h",       # machine cost per hour for the production sheet
+    "startup_s",                # heating + homing + purge at the start of a file
+    "split_max_g",              # max filament per output file
+    "split_max_h",              # max duration per output file
+)
+LIMIT_KEYS = ("x_min", "x_max", "y_min", "y_max", "max_z")  # machine limits (mm)
+OPTION_DEFAULTS = {**BOOL_OPTIONS, **{k: None for k in NUMBER_OPTIONS},
+                   "limits": {k: None for k in LIMIT_KEYS}}
+
+
+def _positive(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+
+
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def load_options() -> dict:
     data = _read(settings_path())
-    out = dict(OPTION_DEFAULTS)
-    for key in ("part_markers", "progress_m117"):
+    out = {**BOOL_OPTIONS, **{k: None for k in NUMBER_OPTIONS}}
+    for key in BOOL_OPTIONS:
         if isinstance(data.get(key), bool):
             out[key] = data[key]
-    price = data.get("filament_price_per_kg")
-    if isinstance(price, (int, float)) and not isinstance(price, bool) and price > 0:
-        out["filament_price_per_kg"] = float(price)
+    for key in NUMBER_OPTIONS:
+        if _positive(data.get(key)):
+            out[key] = float(data[key])
+    raw = data.get("limits") if isinstance(data.get("limits"), dict) else {}
+    limits = {k: float(raw[k]) if _number(raw.get(k)) else None for k in LIMIT_KEYS}
+    if limits["max_z"] is not None and limits["max_z"] <= 0:
+        limits["max_z"] = None
+    out["limits"] = limits
     return out
 
 
@@ -221,6 +274,24 @@ def save_options(**values) -> None:
     unknown = set(values) - set(OPTION_DEFAULTS)
     if unknown:
         raise ValueError(f"unknown options: {sorted(unknown)}")
+    for key in BOOL_OPTIONS:
+        if key in values and not isinstance(values[key], bool):
+            raise ValueError(f"{key} must be true or false")
+    for key in NUMBER_OPTIONS:
+        if key in values and values[key] is not None and not _positive(values[key]):
+            raise ValueError(f"{key} must be a positive number or empty")
+    if "limits" in values:
+        limits = values["limits"] or {}
+        if set(limits) - set(LIMIT_KEYS):
+            raise ValueError("unknown machine limit")
+        for k, v in limits.items():
+            if v is not None and not _number(v):
+                raise ValueError(f"{k} must be a number or empty")
+        lo_hi = (("x_min", "x_max"), ("y_min", "y_max"))
+        for lo, hi in lo_hi:
+            if limits.get(lo) is not None and limits.get(hi) is not None and limits[lo] >= limits[hi]:
+                raise ValueError(f"{lo} must be lower than {hi}")
+        values = {**values, "limits": {k: limits.get(k) for k in LIMIT_KEYS}}
     _write(values)
 
 

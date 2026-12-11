@@ -41,7 +41,7 @@ def _self_test() -> int:
 
 def main() -> int:
     args = sys.argv[1:]
-    if args and args[0] in ("check", "generate", "-h", "--help"):
+    if args and args[0] in ("check", "generate", "sheet", "-h", "--help"):
         import cli
 
         cli.attach_windows_console()
@@ -65,7 +65,9 @@ def main() -> int:
     print("  Items (selected order):")
     for item in plan.items:
         print(f"    - {item.path.name} x{item.count}")
-    print(f"  Output file: {output_path}")
+    paths = output_path if isinstance(output_path, list) else [output_path]
+    for path in paths:
+        print(f"  Output file: {path}")
     return 0
 
 

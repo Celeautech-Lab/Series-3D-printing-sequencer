@@ -17,6 +17,8 @@ The application prepares text; it does not validate that a generated file is saf
 - [Transition G-code and machine safety](#transition-g-code-and-machine-safety)
 - [Estimates and compatibility checks](#estimates-and-compatibility-checks)
 - [Generation options: markers, resume, progress](#generation-options-markers-resume-progress)
+- [Planning, split and production sheet](#planning-split-and-production-sheet)
+- [Tag files automatically](#tag-files-automatically)
 - [Command line](#command-line)
 - [Settings, data and privacy](#settings-data-and-privacy)
 - [Validation, errors, and limitations](#validation-errors-and-limitations)
@@ -66,7 +68,7 @@ A graphical desktop session is required. On a minimal Linux installation, Qt may
 3. The application recognizes `.gcode`, `.gco`, and `.g` files, case-insensitively. Other extensions are ignored.
 4. Review the validation report. Files with invalid markers are excluded; valid files are loaded into the print order. The report can be reopened with **View report** on the *Source folder* card.
 5. If the folder contains `serie.csv`, review its imported cycles, order, and occurrences.
-6. Drag rows to change their order. Double-click an occurrence (or select a row and press Enter) to type a value from `0` to `999`; `+` and `−` change it by one.
+6. Drag rows to change their order (Ctrl+Z / Ctrl+Shift+Z undo and redo order, occurrence and cycle changes). Double-click an occurrence (or select a row and press Enter) to type a value from `0` to `999`; `+` and `−` change it by one.
 7. Set **Cycles**. The tiles show the total parts, the estimated print time and the filament (with an approximate cost if a price is set in **Settings**). The table shows the slicer estimates of each file.
 8. Open the **Transition** page, select or create the preset of the target machine, review its G-code and click **Save**.
 9. Click **Generate G-code** (Ctrl+G / Cmd+G). Review the summary and any compatibility warning, choose the options (start part, markers, M117), then an output path, and inspect the saved file before sending it to a printer. The window stays open, so another series can be generated; **Show in folder** opens the output folder.
@@ -151,7 +153,15 @@ Every file intended for the sequence must have:
 
 The markers are comments: they do not move the printer. Place them around the part-specific commands you want to repeat. Commands before `; BODYSTART` become the first file's header; commands after `; BODYEND` become the last file's footer. Inspect each exported file rather than relying only on slicer menu labels.
 
-Typical slicer locations include custom start/end G-code in PrusaSlicer, machine/profile custom G-code in OrcaSlicer, machine start/end fields in Bambu Studio, and Machine Settings in Cura. Exact menu names vary by version and profile; the exported G-code is authoritative.
+The simplest is to add the tags once in the slicer's printer profile: `; BODYSTART` as the **last line of the start G-code**, `; BODYEND` as the **first line of the end G-code**. Locations (also listed on the **Settings** page, with copy buttons):
+
+| Slicer | Where |
+| --- | --- |
+| PrusaSlicer | Printer Settings → Custom G-code → Start G-code / End G-code |
+| OrcaSlicer, Bambu Studio | Printer settings → Machine G-code → Machine start G-code / Machine end G-code |
+| Cura | Settings → Printer → Manage Printers → Machine Settings → Start G-code / End G-code |
+
+Exact menu names vary by version and profile; the exported G-code is authoritative. Some slicers add lines of their own right after the start G-code (PrusaSlicer writes `G21`, `G90`, `M83`): they then belong to the body, which is fine, and the checks take them into account. Files exported without tags can be tagged afterwards: see [Tag files automatically](#tag-files-automatically).
 
 ## `serie.csv` format
 
@@ -195,6 +205,10 @@ The transition can use these variables, replaced for the part that was **just pr
 
 For example `M117 Done {PART_INDEX}/{PART_COUNT}`. A transition without variables is inserted exactly as written.
 
+Each preset also stores the **measured duration** of one transition (lift, ejection, homing as timed on the machine); it is used by the estimates and the planning.
+
+**Insert snippet** adds ready-made blocks: lift the nozzle, reset the extruder, park the head, wait for the bed to cool before ejection (Klipper `TEMPERATURE_WAIT SENSOR=heater_bed MAXIMUM=…`), dwell, advance the belt (Klipper `MANUAL_STEPPER`), show progress, and remember the last finished part (Klipper `SAVE_VARIABLE`, needs a `[save_variables]` section). Every value that depends on the machine, the filament or the plate is left as a `<SET_…>` placeholder: the application warns while one remains, and a firmware would reject the line, so a snippet never runs with a made-up value.
+
 The supplied default is:
 
 ```gcode
@@ -236,15 +250,19 @@ When a folder is loaded, each valid file is read once for the values its slicer 
 | Filament weight | `; filament used [g] = …`, `; total filament used [g] = …`, `; total filament weight [g] : …`; otherwise derived from the length (`; filament used [mm]`, Cura `;Filament used: …m`) **only** when the file states `filament_density` and `filament_diameter` |
 | Nozzle, filament | `; nozzle_diameter`, Cura `;EXTRUDER_TRAIN.0.NOZZLE.DIAMETER`, `; filament_type` |
 | Temperatures | header commands `M104`/`M109`, `M140`/`M190`, `SET_HEATER_TEMPERATURE`, `EXTRUDER=`/`BED=` parameters of a start macro; otherwise the slicer configuration comments |
-| Modes | the last `G90`/`G91` and `M82`/`M83` of the header (the state in which the body starts) |
+| Modes | the last `G90`/`G91` and `M82`/`M83` before the first extruding move of the body (header, then the start of the body) |
+| Extents | X/Y range and maximum Z of the absolute-coordinate moves of the body |
 
-The series totals add the estimate of every part. Each estimate is the slicer's for one whole file (its start and end sequences included); transitions, heating and ejection are **not** included, so the real duration differs. A total is shown as `—` as soon as one used file has no estimate.
+The series totals add the estimate of every part. Each estimate is the slicer's for one whole file (its start and end sequences included). The measured transition duration (Transition page) and the startup time (Settings) are added when they are set; otherwise the tile says *Transitions not included*. A total is shown as `—` as soon as one used file has no estimate.
 
 Because only the header of the first part is kept, every body runs with that header's temperatures and modes. For the files with at least one occurrence, the application warns when:
 
 - nozzle diameters, filament types, nozzle or bed temperatures, positioning (`G90`/`G91`) or extrusion (`M82`/`M83`) modes differ between files;
 - a file uses absolute extrusion (`M82`) and neither its body nor the transition resets the E axis (`G92 E0`): after the first part, the extruder would move by the difference between the last E of the previous part and the first E of the next one;
-- the transition ends in relative positioning (`G91`) or sets a different extrusion mode than the bodies.
+- the transition ends in relative positioning (`G91`) or sets a different extrusion mode than the bodies;
+- a body contains a command that would break the following parts: motors released (`M84`, `M18`), a heater set to 0 (`M104 S0`, `M140 S0`, `TURN_OFF_HEATERS`, `SET_HEATER_TEMPERATURE … TARGET=0`), an end macro (`PRINT_END`, `END_PRINT`), a pause or filament change (`M0`, `M1`, `M25`, `M226`, `M600`, `PAUSE`) or a homing (`G28`, harmless if intended). This usually means a misplaced `; BODYEND`;
+- with **machine limits** set in Settings (bed X/Y range, maximum part height for the ejection), a body moves outside the bed or above the height limit. Moves in relative coordinates or after `G92 X/Y/Z` cannot be checked and are reported as such;
+- the transition still contains a `<SET_…>` value from a snippet (see below).
 
 Warnings appear on the *Source folder* card, in the report and in the generation dialog. They do not block generation from the interface (the button becomes **Generate anyway**). These checks read comments and a few commands; they are not a G-code simulation.
 
@@ -260,7 +278,30 @@ The generation dialog offers:
 - **Part markers** (on by default) — a comment `; PART i/N - file - cycle c/C` before each body. Comments have no machine effect and make it easy to find where a series stopped.
 - **Progress message (M117)** (off by default) — `M117 Part i/N` before each body. The firmware must support `M117` (on Klipper, `[display_status]`).
 
-The choices are remembered. With markers and M117 off and a transition without variables, the output is identical to version 1.x. The file is written progressively (constant memory, with a progress bar that can cancel) to a temporary file renamed at the end, so an existing file is never left half written. Line endings are LF on every OS.
+- **Traceability header** (on by default) — a comment block at the top of every output: application version, date, output file number, part range, cycles, transition preset (with the SHA-256 of its G-code), options, and the name and SHA-256 of each source file. File names only, never folder paths.
+
+The dialog also shows the output files when the series is split (see below). The choices are remembered. With markers, M117 and traceability off and a transition without variables, the output is identical to version 1.x. The file is written progressively (constant memory, with a progress bar that can cancel) to a temporary file renamed at the end, so an existing file is never left half written. Line endings are LF on every OS.
+
+## Planning, split and production sheet
+
+![Planning](media/planning.png)
+
+*Planning of a series split into two files, with a measured transition and a startup time.*
+
+The **Planning** page shows the total duration, the expected end and the end time of every part from a chosen start time. Duration of an output file = startup + Σ (slicer estimate of the part + measured transition). The planning assumes each file is started right after the previous one; heating waits that the slicer does not estimate are not included.
+
+**Split the output** groups consecutive parts into several files, each under a maximum filament weight (a spool) and/or a maximum duration (a night, a shift). Files are named `serie_1of3.gcode`, `serie_2of3.gcode`… Each file has the header of its first part and the footer of its last part, like a resume. A part is never cut: a single part above the limit gets a file of its own and is reported. Splitting needs the estimates of every file.
+
+**Export sheet** writes a production sheet as PDF or CSV: quantities per file, time and filament per part, totals, material cost (filament price) and machine cost (machine rate per hour, Settings), output files and warnings. It is an internal estimate built from slicer values, not a commercial quote. CSV uses commas and dot decimals.
+
+## Tag files automatically
+
+When the report lists files without tags, **Tag files…** proposes positions and shows them before anything is written:
+
+- `; BODYSTART` right before the first layer marker of the slicer (`;LAYER_CHANGE` PrusaSlicer / OrcaSlicer, `;LAYER:n` Cura, raft included, `; CHANGE_LAYER`);
+- `; BODYEND` right after the last move that pushes filament. The final retraction and lift stay in the footer, so they run only after the last part: the transition must lift and clear the part itself.
+
+Tagged **copies** are written to a `tagged/` subfolder; the originals are never modified and an existing copy is never overwritten. Files without a layer marker or an extruding move, or already partly tagged, are left to be tagged by hand. This is a heuristic: check the previews, and prefer the slicer setup above for production.
 
 ## Command line
 
@@ -269,14 +310,16 @@ The same features are available without the interface:
 ```bash
 python src/main.py check FOLDER
 python src/main.py generate FOLDER -o serie.gcode [--cycles N] [--start-part N] \
-    [--no-markers] [--m117] [--preset NAME | --transition-file FILE] [--force] [--overwrite]
+    [--no-markers] [--m117] [--no-trace] [--split-max-g G] [--split-max-h H] \
+    [--preset NAME | --transition-file FILE] [--transition-s S] [--force] [--overwrite]
+python src/main.py sheet FOLDER -o sheet.csv|sheet.html
 ```
 
-`generate` takes the order, occurrences and cycles from `serie.csv` (required), uses the selected transition preset unless `--preset` or `--transition-file` is given, refuses to generate when there are compatibility warnings (unless `--force`) and never overwrites a file (unless `--overwrite`). Exit codes: `0` success, `1` error, `2` warnings, `3` output exists. The packaged binaries accept the same arguments (`PrintSeriesGenerator-Linux check FOLDER`, …); the Windows executable prints to the console it was started from.
+`generate` and `sheet` take the order, occurrences and cycles from `serie.csv` (required). The transition (and its measured duration), the startup time, the machine limits and the costs come from the settings of the interface unless given on the command line. `generate` refuses to generate when there are warnings (unless `--force`) and never overwrites a file (unless `--overwrite`). Exit codes: `0` success, `1` error, `2` warnings, `3` output exists. The packaged binaries accept the same arguments (`PrintSeriesGenerator-Linux check FOLDER`, …); the Windows executable prints to the console it was started from.
 
 ## Settings, data and privacy
 
-The application stores its preferences — transition presets, theme, generation options (markers, M117) and the optional filament price — in a `settings.json` file of the per-user configuration folder:
+The application stores its preferences — transition presets with their measured duration, theme, generation and split options, startup time, filament price, machine rate and machine limits — in a `settings.json` file of the per-user configuration folder:
 
 | OS | Location |
 | --- | --- |
@@ -286,7 +329,7 @@ The application stores its preferences — transition presets, theme, generation
 
 The exact path is shown on the **Settings** page, with a button that opens the folder. Writes are atomic (temporary file, then replace). Version 1.x kept `settings.json` beside the executable (or in `src/` from source); that file is read once as a fallback so a custom transition is kept, and the next save writes to the new location. The old file is never modified.
 
-The application has no network code, no telemetry, no account and no API key. It only reads the folder you select, writes the files you choose (`serie.csv`, the compiled G-code) and its own `settings.json`. The documentation and license buttons open your web browser. Nothing in the repository or in the binaries is specific to a user, host or machine.
+The application has no network code, no telemetry, no account and no API key. It only reads the folder you select (and watches it for changes while it is open), writes the files you choose (`serie.csv`, the compiled G-code, the production sheet, tagged copies in `tagged/`) and its own `settings.json`. The documentation and license buttons open your web browser. Nothing in the repository or in the binaries is specific to a user, host or machine.
 
 ## Validation, errors, and limitations
 
@@ -328,12 +371,12 @@ python build_exe.py
 
 ## Test campaign
 
-`python tools/make_test_campaign.py OUTPUT_DIR` writes a folder of 31 scenarios, one subfolder per problem the application must report: every tag error, `serie.csv` files listing missing or invalid parts, the 14 `serie.csv` format errors, every compatibility warning (alone, then all together), unused incompatible files, missing slicer estimates, a folder without G-code, and a clean reference series. Each subfolder has an `EXPECTED.md` with what must appear; the files are synthetic and must not be printed.
+`python tools/make_test_campaign.py OUTPUT_DIR` writes a folder of 41 scenarios, one subfolder per problem the application must report: every tag error, `serie.csv` files listing missing or invalid parts, the 14 `serie.csv` format errors, every compatibility warning (alone, then all together), unused incompatible files, every forbidden command inside a body, moves outside the machine limits, an unfilled snippet value, files exported without tags, missing slicer estimates, a split series with its planning, a folder without G-code, and a clean reference series. Each subfolder has an `EXPECTED.md` with what must appear; the files are synthetic and must not be printed.
 
 The same scenarios are checked automatically:
 
 - `python -m unittest discover -s tests` — loading, validation, compatibility, estimates and command-line exit codes (no display needed);
-- `python tools/ui_campaign.py OUTPUT_DIR [--media media]` — each folder is opened in the real interface off screen; badges, validation report, warnings, print order, table columns, tiles, error dialogs, layout (no overlapping or truncated element) and end-to-end generation (including a resume) are compared with the expectations. It writes a screenshot per scenario and `campaign-report.md`; `--media` renders the images of this README.
+- `python tools/ui_campaign.py OUTPUT_DIR [--media media]` — each folder is opened in the real interface off screen; badges, validation report, warnings, print order, table columns, tiles, error dialogs, layout (no overlapping or truncated element), end-to-end generation (resume, split files, traceability header), tagging, planning, production sheet export, undo/redo and the automatic reload are compared with the expectations. It writes a screenshot per scenario and `campaign-report.md`; `--media` renders the images of this README.
 
 CI runs both on every push; the report appears in the run summary and the campaign folder is kept as the `test-campaign-folder` artifact.
 

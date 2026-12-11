@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 import app_info
 from ui import dialogs
+from ui.planning_page import PlanningPage
 from ui.sequence_page import SequencePage
 from ui.settings_page import SettingsPage
 from ui.transition_page import TransitionPage
@@ -85,10 +86,12 @@ class MainWindow(QMainWindow):
 
         self.transition_page = TransitionPage()
         self.sequence_page = SequencePage(self.transition_for_generation,
-                                          self.current_transition)
+                                          self.current_transition, self.schedule_for)
+        self.planning_page = PlanningPage(self)
         self.settings_page = SettingsPage()
         for page, text, icon_name in (
             (self.sequence_page, "Sequence", "sequence"),
+            (self.planning_page, "Planning", "clock"),
             (self.transition_page, "Transition", "transition"),
             (self.settings_page, "Settings", "settings"),
         ):
@@ -99,11 +102,15 @@ class MainWindow(QMainWindow):
         self.sidebar.buttons[0].setChecked(True)
 
         self.snackbar = Snackbar(central)
-        for page in (self.sequence_page, self.transition_page):
+        for page in (self.sequence_page, self.transition_page, self.planning_page,
+                     self.settings_page):
             page.message.connect(self.snackbar.show_message)
         self.sequence_page.generated.connect(self._remember)
-        self.transition_page.saved_changed.connect(self.sequence_page.refresh_warnings)
-        self.settings_page.price_changed.connect(self.sequence_page.refresh_estimates)
+        self.sequence_page.series_changed.connect(self.planning_page.refresh)
+        for signal in (self.transition_page.saved_changed, self.settings_page.changed,
+                       self.planning_page.split_changed):
+            signal.connect(self._options_changed)
+        self.planning_page.refresh()
         self.sequence_page.table.urls_dropped.connect(self.open_paths)
         self.setAcceptDrops(True)
 
@@ -144,6 +151,35 @@ class MainWindow(QMainWindow):
         event.accept()
 
     # --------------------------------------------------------------- wiring
+
+    # ------------------------------------------------- shared series state
+
+    def schedule_for(self, start_part: int = 1):
+        page = getattr(self, "planning_page", None)
+        return page.build_schedule(start_part) if page is not None else None
+
+    def transition_duration(self) -> float | None:
+        return self.transition_page.duration_s()
+
+    def series_parts(self):
+        return self.sequence_page.series_parts()
+
+    def series_rows(self):
+        return self.sequence_page.series_rows()
+
+    def series_cycles(self) -> int:
+        return self.sequence_page.series_cycles()
+
+    def series_folder(self) -> Path:
+        return self.sequence_page.series_folder()
+
+    def series_warnings(self):
+        return self.sequence_page.series_warnings()
+
+    def _options_changed(self) -> None:
+        self.sequence_page.refresh_warnings()
+        self.sequence_page.refresh_estimates()
+        self.planning_page.refresh()
 
     def current_transition(self) -> tuple[str, str]:
         page = self.transition_page
@@ -210,5 +246,5 @@ class MainWindow(QMainWindow):
         self.show_page(0)
         self.sequence_page.load_folder(folders.pop())
 
-    def _remember(self, plan, output) -> None:
+    def _remember(self, plan, output) -> None:  # output: list of written files
         self.last_plan, self.last_output = plan, output

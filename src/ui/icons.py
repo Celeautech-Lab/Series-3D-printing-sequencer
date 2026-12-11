@@ -103,6 +103,25 @@ def _draw(name: str, p: QPainter) -> None:
         _poly(p, (4, 14), (20, 14), (20, 19), (4, 19), closed=True)
         _dot(p, 7.5, 7.5, 1.1)
         _dot(p, 7.5, 16.5, 1.1)
+    elif name == "clock":
+        p.drawEllipse(QPointF(12, 12), 9, 9)
+        _poly(p, (12, 7), (12, 12), (15.5, 14))
+    elif name == "undo":
+        p.drawArc(QRectF(6, 7, 14, 12), 90 * 16, -180 * 16)
+        _poly(p, (13, 7), (5, 7))
+        _poly(p, (8, 4), (5, 7), (8, 10))
+        _poly(p, (13, 19), (9, 19))
+    elif name == "redo":
+        p.drawArc(QRectF(4, 7, 14, 12), 90 * 16, 180 * 16)
+        _poly(p, (11, 7), (19, 7))
+        _poly(p, (16, 4), (19, 7), (16, 10))
+        _poly(p, (11, 19), (15, 19))
+    elif name == "copy":
+        _poly(p, (9, 8), (19, 8), (19, 20), (9, 20), closed=True)
+        _poly(p, (15, 8), (15, 4), (5, 4), (5, 16), (9, 16))
+    elif name == "tag":
+        _poly(p, (3, 3), (11, 3), (21, 13), (13, 21), (3, 11), closed=True)
+        _dot(p, 7.5, 7.5, 1.4)
     elif name == "close":
         _poly(p, (6, 6), (18, 18))
         _poly(p, (18, 6), (6, 18))

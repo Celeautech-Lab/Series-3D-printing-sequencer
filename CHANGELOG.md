@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.1.0 — unreleased
+
+### Safety checks
+- Forbidden commands inside a body (motors off, heaters off, end macro, pause / filament change, homing) are reported with file and line.
+- Machine limits (bed X/Y range, maximum part height for the ejection) in Settings; body moves outside them are reported. Relative moves are reported as not checkable.
+- Unfilled `<SET_…>` values in the transition are reported.
+- Positioning and extrusion modes are read up to the first extruding move of the body (PrusaSlicer writes them right after the start G-code).
+
+### Planning and production
+- Measured transition duration per preset and startup time per file; estimates include them when set.
+- Planning page: total duration, expected end, end time of every part from a start time.
+- Split the output into several files under a filament and/or duration limit (`serie_1of3.gcode`…); all files are written or none.
+- Production sheet (PDF or CSV): quantities, time, filament, material and machine cost, output files, warnings.
+- Traceability header in every output (version, date, options, preset and file SHA-256; no folder path).
+
+### Convenience
+- Tag files automatically: previewed BODYSTART / BODYEND positions, tagged copies in `tagged/`, originals untouched; slicer setup instructions with copy buttons in Settings.
+- Snippet library for the transition (lift, reset E, park, bed cool-down wait, dwell, belt advance, progress, save last part), with `<SET_…>` placeholders.
+- Automatic reload when files of the folder change, keeping order, occurrences and cycles.
+- Undo / redo of order, occurrences and cycles (Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y).
+- Command line: `sheet` command; `--split-max-g`, `--split-max-h`, `--no-trace`, `--transition-s`; all checks.
+
+### Tests
+- Test campaign extended to 41 scenarios (body commands, limits, placeholders, untagged files, split and planning) plus undo/redo, production sheet and auto-reload checks in the real interface.
+
 ## 2.0.0 — unreleased
 
 ### Interface

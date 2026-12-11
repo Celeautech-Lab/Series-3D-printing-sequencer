@@ -269,8 +269,9 @@ class PresetTest(unittest.TestCase):
             settings.load_transition("Missing")
 
     def test_options(self):
-        self.assertEqual(settings.load_options(),
-                         {"part_markers": True, "progress_m117": False, "filament_price_per_kg": None})
+        opts0 = settings.load_options()
+        self.assertEqual((opts0["part_markers"], opts0["progress_m117"], opts0["filament_price_per_kg"]),
+                         (True, False, None))
         settings.save_options(progress_m117=True, filament_price_per_kg=24.9)
         opts = settings.load_options()
         self.assertTrue(opts["progress_m117"])

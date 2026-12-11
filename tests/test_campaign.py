@@ -24,7 +24,7 @@ import cli  # noqa: E402
 import gcode_meta  # noqa: E402
 import series  # noqa: E402
 import settings  # noqa: E402
-from make_test_campaign import NEUTRAL_TRANSITION, SCENARIOS, build  # noqa: E402
+from make_test_campaign import CAMPAIGN_LIMITS, NEUTRAL_TRANSITION, SCENARIOS, build  # noqa: E402
 
 
 class CampaignTest(unittest.TestCase):
@@ -57,7 +57,7 @@ class CampaignTest(unittest.TestCase):
 
         transition = s.transition or NEUTRAL_TRANSITION
         used = [loaded.metas[p] for p, c in loaded.rows() if c > 0]
-        warnings = gcode_meta.check_compatibility(used, transition) if used else []
+        warnings = gcode_meta.check_all(used, transition, CAMPAIGN_LIMITS) if used else []
         self.assertCountEqual([w.title for w in warnings], s.warnings)
 
         by_name = {p.name: m for p, m in loaded.metas.items()}
@@ -77,19 +77,46 @@ class CampaignTest(unittest.TestCase):
                 self.assertEqual(s.tiles["filament"][0], gcode_meta.format_mass(t.filament_g))
                 if t.missing_time:
                     self.assertEqual(s.tiles["time"][1], f"No estimate in {len(t.missing_time)} file(s)")
+                else:
+                    self.assertEqual(s.tiles["time"][1], "Transitions not included")
                 if t.missing_filament:
                     self.assertEqual(s.tiles["filament"][1],
                                      f"No weight in {len(t.missing_filament)} file(s)")
                 elif s.tiles["filament"][1]:
                     self.assertEqual(s.tiles["filament"][1], gcode_meta.format_cost(t.filament_g, 25.0))
 
+    def test_tagging_and_split_scenarios(self):
+        import planning
+        import sequencer
+        import tagging
+        for s in SCENARIOS:
+            if s.tagging:
+                folder = self.root / s.folder
+                loaded = series.load_folder(folder)
+                props = {i.path.name: tagging.propose(i.path) for i in loaded.issues}
+                self.assertEqual(sorted(n for n, p in props.items() if p is None),
+                                 s.tagging["no_guess"])
+                self.assertEqual(sum(p is not None for p in props.values()), s.tagging["copies"])
+            if s.split:
+                loaded = series.load_folder(self.root / s.folder)
+                from plan import ExecutionPlan, PlanItem
+                plan = ExecutionPlan("normal", s.cycles,
+                                     [PlanItem(p, c) for p, c in loaded.rows() if c])
+                parts = [(loaded.metas[p], cyc) for p, cyc in sequencer.expand(plan)]
+                sp = s.split
+                sched = planning.build(parts, sp["transition_s"], sp["startup_s"], 1, sp["max_g"])
+                self.assertEqual([(f.first, f.last) for f in sched.files], sp["files"])
+                self.assertEqual(gcode_meta.format_duration(sched.total_s), sp["total"])
+
     def test_cli_exit_codes(self):
         config = Path(self._tmp.name) / "config"
         patches = [mock.patch.object(settings, "user_config_dir", lambda: config)]
+        settings_limits = CAMPAIGN_LIMITS
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
         settings.save_presets([("Campaign", NEUTRAL_TRANSITION)], "Campaign")
+        settings.save_options(limits=settings_limits)
         for s in SCENARIOS:
             with self.subTest(s.folder):
                 args = ["check", str(self.root / s.folder)]

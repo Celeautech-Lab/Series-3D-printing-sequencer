@@ -164,10 +164,10 @@ QPushButton#Token {{ min-height: 28px; padding: 0 8px; border-radius: 8px; borde
     font-family: monospace; font-size: 12px; font-weight: 500; }}
 
 /* ---------- Inputs ---------- */
-QSpinBox, QDoubleSpinBox, QLineEdit {{ border: 1px solid {t.outline}; border-radius: 12px;
+QSpinBox, QDoubleSpinBox, QDateTimeEdit, QLineEdit {{ border: 1px solid {t.outline}; border-radius: 12px;
     padding: 0 10px; min-height: 38px; background: {t.bg};
     selection-background-color: {t.fg}; selection-color: {t.bg}; }}
-QSpinBox:focus, QDoubleSpinBox:focus, QLineEdit:focus {{ border: 2px solid {t.fg}; padding: 0 9px; }}
+QSpinBox:focus, QDoubleSpinBox:focus, QDateTimeEdit:focus, QLineEdit:focus {{ border: 2px solid {t.fg}; padding: 0 9px; }}
 QSpinBox#Stepper {{ font-size: 16px; font-weight: 700; min-width: 64px; }}
 QSpinBox#CellSpin {{ min-height: 0; border-radius: 10px; font-weight: 700; padding: 0 6px; }}
 QPlainTextEdit {{ border: 1px solid {t.outline}; border-radius: 12px; padding: 8px;
@@ -179,6 +179,12 @@ QTreeWidget {{ border: none; background: {t.bg}; }}
 QTreeWidget::item {{ border-bottom: 1px solid {t.outline_variant}; }}
 QTreeWidget::item:hover {{ background: {t.surface_low}; }}
 QTreeWidget::item:selected {{ background: {t.surface_high}; color: {t.fg}; }}
+QTableWidget {{ border: none; background: {t.bg}; gridline-color: {t.outline_variant}; }}
+QTableWidget::item {{ border-bottom: 1px solid {t.outline_variant}; padding: 0 6px; }}
+QTableWidget::item:selected {{ background: {t.surface_high}; color: {t.fg}; }}
+QPushButton::menu-indicator {{ image: none; width: 0; }}
+QDateTimeEdit::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right;
+    width: 26px; border: none; background: transparent; }}
 QHeaderView {{ background: {t.bg}; border: none; }}
 QHeaderView::section {{ background: {t.bg}; color: {t.muted}; font-weight: 600;
     font-size: 12px; border: none; border-bottom: 1px solid {t.outline_variant};

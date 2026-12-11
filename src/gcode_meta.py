@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 try:
@@ -69,6 +69,46 @@ _KLIPPER_HEATER = re.compile(r"^SET_HEATER_TEMPERATURE\b.*\bHEATER=(\w+).*\bTARG
 
 _EXTRUDING_MOVE = re.compile(r"^G[01]\b.*\bE")
 _E_RESET = re.compile(r"^G92\b.*\bE")
+_AXIS = re.compile(r"\b([XYZ])\s*(-?\d+(?:\.\d+)?|-?\.\d+)")
+_S_VALUE = re.compile(r"\bS\s*(-?\d+(?:\.\d+)?)")
+_TARGET_ZERO = re.compile(r"\bTARGET=0+(?:\.0+)?\b")
+PLACEHOLDER = re.compile(r"<SET_[A-Z0-9_]+>")
+
+# Commands that must not run between two parts of a series (inside a body).
+HAZARD_TITLES = {
+    "motors": "Motors disabled inside a body",
+    "heaters": "Heaters turned off inside a body",
+    "end": "End-of-print macro inside a body",
+    "pause": "Pause or filament change inside a body",
+    "homing": "Homing (G28) inside a body",
+}
+HAZARD_DETAILS = {
+    "motors": "M84/M18 releases the motors: the following parts would print with lost positions.",
+    "heaters": "A heater is set to 0 °C: the following parts would print cold.",
+    "end": "The end macro of the slicer runs after this part, before the next one.",
+    "pause": "The series stops and waits for someone (M0/M1/M25/M226/M600/PAUSE).",
+    "homing": "Every part re-homes. Harmless if intended, but usually a misplaced BODYSTART.",
+}
+
+
+def body_hazard(cmd: str) -> str | None:
+    """Category of a body command that would break a series, if any."""
+    word = cmd.split(" ", 1)[0]
+    if word in ("M84", "M18"):
+        return "motors"
+    if word in ("M104", "M109", "M140", "M190"):
+        m = _S_VALUE.search(cmd)
+        if m and float(m.group(1)) == 0:
+            return "heaters"
+    if word == "TURN_OFF_HEATERS" or (word == "SET_HEATER_TEMPERATURE" and _TARGET_ZERO.search(cmd)):
+        return "heaters"
+    if word in ("PRINT_END", "END_PRINT"):
+        return "end"
+    if word in ("M0", "M1", "M25", "M226", "M600", "PAUSE"):
+        return "pause"
+    if word == "G28":
+        return "homing"
+    return None
 
 
 @dataclass
@@ -82,9 +122,16 @@ class FileMeta:
     filament_type: str | None = None
     hotend_temp: float | None = None
     bed_temp: float | None = None
-    positioning: str | None = None      # "absolute" / "relative" at body start
-    extrusion: str | None = None        # "absolute" / "relative" at body start
+    positioning: str | None = None      # "absolute" / "relative" at the first extrusion
+    extrusion: str | None = None        # "absolute" / "relative" at the first extrusion
     body_resets_e: bool = False         # G92 E… before the first extruding move
+    # {category: [(line number, command), ...]} for commands listed by body_hazard()
+    hazards: dict[str, list[tuple[int, str]]] = field(default_factory=dict)
+    # Nozzle extents of the absolute-coordinate moves of the body (mm), or None.
+    x_range: tuple[float, float] | None = None
+    y_range: tuple[float, float] | None = None
+    z_max: float | None = None
+    extents_partial: bool = False       # relative moves or G92 X/Y/Z were skipped
 
 
 def parse_duration(text: str) -> float | None:
@@ -135,9 +182,13 @@ def analyze(path: Path) -> FileMeta:
     cmd_hotend = cmd_bed = None
     region = "header"
     seen_extrusion_in_body = False
+    xs: list[float] = []
+    ys: list[float] = []
+    zs: list[float] = []
+    absolute_xyz = True
 
     with open(path, "r", encoding="utf-8", errors="replace") as handle:
-        for raw in handle:
+        for number, raw in enumerate(handle, start=1):
             line = raw.strip()
             if not line:
                 continue
@@ -180,8 +231,14 @@ def analyze(path: Path) -> FileMeta:
             cmd = _command(line)
             if not cmd:
                 continue
-            if region == "header":
-                word = cmd.split(" ", 1)[0]
+            word = cmd.split(" ", 1)[0]
+            if word == "G90":
+                absolute_xyz = True
+            elif word == "G91":
+                absolute_xyz = False
+            if region == "header" or (region == "body" and not seen_extrusion_in_body):
+                # Modes in effect where the body really starts printing: the
+                # header, plus what a slicer adds right after the start G-code.
                 if word == "G90":
                     meta.positioning = "absolute"
                 elif word == "G91":
@@ -190,6 +247,7 @@ def analyze(path: Path) -> FileMeta:
                     meta.extrusion = "absolute"
                 elif word == "M83":
                     meta.extrusion = "relative"
+            if region == "header":
                 if (k := _KLIPPER_HEATER.match(cmd)) and float(k.group(2)) > 0:
                     if k.group(1) == "EXTRUDER" and cmd_hotend is None:
                         cmd_hotend = float(k.group(2))
@@ -203,11 +261,24 @@ def analyze(path: Path) -> FileMeta:
                     m = _CMD_BED.match(cmd) or _MACRO_BED.search(cmd)
                     if m and float(m.group(1)) > 0:
                         cmd_bed = float(m.group(1))
-            elif region == "body" and not seen_extrusion_in_body:
-                if _E_RESET.match(cmd):
-                    meta.body_resets_e = True
-                elif _EXTRUDING_MOVE.match(cmd):
-                    seen_extrusion_in_body = True
+            elif region == "body":
+                if not seen_extrusion_in_body:
+                    if _E_RESET.match(cmd):
+                        meta.body_resets_e = True
+                    elif _EXTRUDING_MOVE.match(cmd):
+                        seen_extrusion_in_body = True
+                category = body_hazard(cmd)
+                if category:
+                    meta.hazards.setdefault(category, []).append((number, line))
+                if word in ("G0", "G1", "G2", "G3"):
+                    axes = _AXIS.findall(cmd)
+                    if axes and not absolute_xyz:
+                        meta.extents_partial = True
+                    elif axes:
+                        for axis, value in axes:
+                            (xs if axis == "X" else ys if axis == "Y" else zs).append(float(value))
+                elif word == "G92" and _AXIS.search(cmd):
+                    meta.extents_partial = True
 
     meta.time_s = next((t for t in (time_total, time_prusa, time_cura) if t is not None), None)
     meta.filament_mm = fil_mm if fil_mm is not None else (
@@ -220,6 +291,9 @@ def analyze(path: Path) -> FileMeta:
     meta.filament_g = grams
     meta.hotend_temp = cmd_hotend if cmd_hotend is not None else cfg_hotend
     meta.bed_temp = cmd_bed if cmd_bed is not None else cfg_bed
+    meta.x_range = (min(xs), max(xs)) if xs else None
+    meta.y_range = (min(ys), max(ys)) if ys else None
+    meta.z_max = max(zs) if zs else None
     return meta
 
 
@@ -296,6 +370,81 @@ def check_compatibility(metas: list[FileMeta], transition: str) -> list[CompatWa
     return warnings
 
 
+def check_bodies(metas: list[FileMeta]) -> list[CompatWarning]:
+    """Commands inside a body that would break the following parts."""
+    warnings = []
+    for category, title in HAZARD_TITLES.items():
+        found = []
+        for meta in metas:
+            hits = meta.hazards.get(category)
+            if hits:
+                shown = ", ".join(f"line {n}: {text}" for n, text in hits[:2])
+                more = f" (+{len(hits) - 2} more)" if len(hits) > 2 else ""
+                found.append(f"{meta.path.name} — {shown}{more}")
+        if found:
+            warnings.append(CompatWarning(
+                title, HAZARD_DETAILS[category] + " " + "; ".join(found)
+                + ". Check where ; BODYEND / ; BODYSTART are placed."))
+    return warnings
+
+
+LIMIT_KEYS = ("x_min", "x_max", "y_min", "y_max", "max_z")
+_TOL = 0.01
+
+
+def check_envelope(metas: list[FileMeta], limits: dict) -> list[CompatWarning]:
+    """Body moves outside the machine limits set in the settings (if any)."""
+    warnings = []
+    out_xy, too_tall, partial = [], [], []
+    for meta in metas:
+        for axis, rng in (("X", meta.x_range), ("Y", meta.y_range)):
+            lo, hi = limits.get(f"{axis.lower()}_min"), limits.get(f"{axis.lower()}_max")
+            if rng is None:
+                continue
+            if (lo is not None and rng[0] < lo - _TOL) or (hi is not None and rng[1] > hi + _TOL):
+                out_xy.append(f"{meta.path.name}: {axis} {rng[0]:g}…{rng[1]:g} mm "
+                              f"(allowed {_fmt_limit(lo)}…{_fmt_limit(hi)})")
+        max_z = limits.get("max_z")
+        if max_z is not None and meta.z_max is not None and meta.z_max > max_z + _TOL:
+            too_tall.append(f"{meta.path.name}: {meta.z_max:g} mm (max {max_z:g} mm)")
+        if meta.extents_partial and any(limits.get(k) is not None for k in LIMIT_KEYS):
+            partial.append(meta.path.name)
+    if out_xy:
+        warnings.append(CompatWarning(
+            "Moves outside the bed limits",
+            "; ".join(out_xy) + ". The part may be sliced for another machine or placed "
+            "off the plate."))
+    if too_tall:
+        warnings.append(CompatWarning(
+            "Part too tall for the ejection limit", "; ".join(too_tall) + "."))
+    if partial:
+        warnings.append(CompatWarning(
+            "Extents only partly checked",
+            ", ".join(partial) + " use relative moves or G92 X/Y/Z in the body; those "
+            "moves were not checked against the machine limits."))
+    return warnings
+
+
+def _fmt_limit(value) -> str:
+    return "—" if value is None else f"{value:g}"
+
+
+def check_placeholders(transition: str) -> list[CompatWarning]:
+    found = sorted(set(PLACEHOLDER.findall(transition)))
+    if not found:
+        return []
+    return [CompatWarning(
+        "Transition has values to fill in",
+        f"Replace {', '.join(found)} with values for your machine. Left as is, the "
+        "firmware would reject the line and stop the series.")]
+
+
+def check_all(metas: list[FileMeta], transition: str, limits: dict | None = None) -> list[CompatWarning]:
+    """Every check of the files used by a series (interface and command line)."""
+    return (check_compatibility(metas, transition) + check_bodies(metas)
+            + check_envelope(metas, limits or {}) + check_placeholders(transition))
+
+
 # ----------------------------------------------------------------------------
 # Formatting helpers shared by the interface and the command line
 # ----------------------------------------------------------------------------
@@ -311,6 +460,18 @@ def format_duration(seconds: float | None) -> str:
     if hours:
         return f"{hours}h {mins:02d}m"
     return f"{mins} min"
+
+
+def format_seconds(seconds: float | None) -> str:
+    """Short durations to the second (transition, startup): '1 min 15 s'."""
+    if seconds is None:
+        return "—"
+    if seconds >= 3600:
+        return format_duration(seconds)
+    minutes, secs = divmod(int(round(seconds)), 60)
+    if not minutes:
+        return f"{secs} s"
+    return f"{minutes} min" + (f" {secs} s" if secs else "")
 
 
 def format_mass(grams: float | None) -> str:

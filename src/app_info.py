@@ -8,7 +8,7 @@ from __future__ import annotations
 
 NAME = "Print Series Generator"
 ORGANIZATION = "CeleauTech"
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 LICENSE = "PolyForm Noncommercial License 1.0.0"
 LICENSE_URL = "https://polyformproject.org/licenses/noncommercial/1.0.0"
