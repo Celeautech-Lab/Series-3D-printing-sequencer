@@ -167,16 +167,20 @@ class SettingsPage(QWidget):
         about.body.addWidget(label(f"{app_info.NAME} {app_info.VERSION}", "Strong"))
         about.body.addWidget(label(
             f"{app_info.COPYRIGHT}\nDistributed under the {app_info.LICENSE}. "
-            f"Commercial use requires a written agreement: {app_info.COMMERCIAL_CONTACT}.",
+            f"Commercial use requires a written agreement: {app_info.COMMERCIAL_CONTACT}. "
+            "The bundled libraries (Qt for Python, Qt, Python) keep their own licenses. "
+            "The CeleauTech name and logos are not covered by these licenses.",
             "Muted", wrap=True, selectable=True))
         links = QHBoxLayout()
         links.setSpacing(8)
         for text, url in (("Documentation", app_info.DOC_URL),
-                          ("Source code", app_info.SOURCE_URL),
-                          ("License", app_info.LICENSE_URL)):
+                          ("Source code", app_info.SOURCE_URL)):
             btn = Button(text, "open", "outlined")
             btn.clicked.connect(lambda _=False, u=url: dialogs.open_url(u))
             links.addWidget(btn)
+        self.licenses_btn = Button("Licenses and third-party notices", "info", "outlined")
+        self.licenses_btn.clicked.connect(self.show_licenses)
+        links.addWidget(self.licenses_btn)
         links.addStretch(1)
         about.body.addLayout(links)
         col.addWidget(about)
@@ -231,6 +235,11 @@ class SettingsPage(QWidget):
             settings.save_options(traceability=bool(checked))
         except OSError as exc:
             dialogs.error(self.window(), "Settings not saved", str(exc))
+
+    def show_licenses(self) -> None:
+        from ui.licenses_dialog import LicensesDialog
+
+        LicensesDialog(self.window()).exec()
 
     def _copy(self, text: str) -> None:
         QGuiApplication.clipboard().setText(text)

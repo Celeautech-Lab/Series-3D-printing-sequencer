@@ -28,7 +28,7 @@ jobs:
     name: Tests & UI campaign
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
@@ -55,14 +55,14 @@ jobs:
           fi
       - name: Test campaign folder
         run: python tools/make_test_campaign.py test-campaign
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: ui-test-campaign
           path: campaign-output/
           if-no-files-found: error
           retention-days: 14
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-campaign-folder
           path: test-campaign/
@@ -79,18 +79,15 @@ jobs:
         include:
           - os: windows-latest
             label: Windows (x64)
-            asset: PrintSeriesGenerator-Windows.exe
-            file: dist/PrintSeriesGenerator-Windows.exe
+            asset: PrintSeriesGenerator-Windows-x64.zip
           - os: ubuntu-latest
             label: Linux (x64)
-            asset: PrintSeriesGenerator-Linux
-            file: dist/PrintSeriesGenerator-Linux
+            asset: PrintSeriesGenerator-Linux-x64.tar.gz
           - os: macos-latest
             label: macOS (Apple Silicon)
-            asset: PrintSeriesGenerator-macOS-AppleSilicon
-            file: dist/PrintSeriesGenerator-macOS-AppleSilicon.tar.gz
+            asset: PrintSeriesGenerator-macOS-AppleSilicon.zip
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
@@ -107,31 +104,42 @@ jobs:
       - run: python -m pip install -r requirements.txt -r requirements-build.txt
       - name: Build
         run: python build_exe.py --asset ${{ matrix.asset }}
-      - name: Self-test of the packaged binary (Linux)
+      # The self-tests run the archive that is published, once extracted.
+      - name: Self-test of the archive (Linux)
         if: runner.os == 'Linux'
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          chmod +x "${{ matrix.file }}"
-          "${{ matrix.file }}" --self-test
-          "${{ matrix.file }}" generate --help
-      - name: Self-test of the packaged binary (macOS)
+          mkdir -p "$RUNNER_TEMP/check" && tar -xzf "dist/${{ matrix.asset }}" -C "$RUNNER_TEMP/check"
+          app="$RUNNER_TEMP/check/PrintSeriesGenerator"
+          test -f "$app/LICENSE.txt" && test -f "$app/licenses/THIRD_PARTY_NOTICES.txt"
+          "$app/PrintSeriesGenerator" --self-test
+          "$app/PrintSeriesGenerator" generate --help
+      - name: Self-test of the archive (macOS)
         if: runner.os == 'macOS'
         env:
           QT_QPA_PLATFORM: offscreen
-        run: dist/PrintSeriesGenerator.app/Contents/MacOS/PrintSeriesGenerator --self-test
-      - name: Self-test of the packaged binary (Windows)
+        run: |
+          mkdir -p "$RUNNER_TEMP/check" && ditto -x -k "dist/${{ matrix.asset }}" "$RUNNER_TEMP/check"
+          app="$RUNNER_TEMP/check/PrintSeriesGenerator.app"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/PrintSeriesGenerator" --self-test
+      - name: Self-test of the archive (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          $p = Start-Process -FilePath "${{ matrix.file }}" -ArgumentList '--self-test' -Wait -PassThru
+          $dest = Join-Path $env:RUNNER_TEMP "check"
+          Expand-Archive -Path "dist/${{ matrix.asset }}" -DestinationPath $dest
+          $app = Join-Path $dest "PrintSeriesGenerator"
+          if (-not (Test-Path (Join-Path $app "licenses/THIRD_PARTY_NOTICES.txt"))) { throw "notices missing" }
+          $p = Start-Process -FilePath (Join-Path $app "PrintSeriesGenerator.exe") -ArgumentList '--self-test' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "self-test failed with exit code $($p.ExitCode)" }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.asset }}
-          path: ${{ matrix.file }}
+          path: dist/${{ matrix.asset }}
           if-no-files-found: error
           retention-days: 30
 
@@ -142,12 +150,34 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Build provenance attestations: an OIDC identity to sign with, and the
+      # right to store the attestations (public repository).
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: release-assets
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
           merge-multiple: true
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+      - name: Publish checksums
+        run: cd dist && sha256sum * > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt .
+      # Checked with `gh attestation verify <file> --repo Celeautech-Lab/Series-3D-printing-sequencer`.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          files: release-assets/*
-          generate_release_notes: true
+          subject-path: dist/*
+      - name: Release notes
+        id: notes
+        run: |
+          FILE="RELEASE_NOTES_${GITHUB_REF_NAME}.md"
+          if [[ -f "$FILE" ]]; then echo "path=$FILE" >> "$GITHUB_OUTPUT"; fi
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          files: dist/*
+          name: Print Series Generator ${{ github.ref_name }}
+          body_path: ${{ steps.notes.outputs.path }}
+          generate_release_notes: ${{ steps.notes.outputs.path == '' }}
+          prerelease: ${{ contains(github.ref_name, '-') }}

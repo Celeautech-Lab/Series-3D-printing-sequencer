@@ -469,6 +469,26 @@ def main() -> int:
     rec.equal("new file added with 0", names.get("NEW_PART.gcode"), 0)
     rec.equal("edited occurrence kept", names.get("PART_1.gcode"), 7)
 
+    # ---------------------------------------------------------- licenses
+    rec.scenario = "licenses"
+    from ui.licenses_dialog import DOCUMENTS, LicensesDialog
+    dlg = LicensesDialog(window)
+    dlg.show()
+    settle()
+    rec.equal("licenses: documents", len(dlg.chips), len(DOCUMENTS))
+    rec.check("licenses: notices shown first",
+              dlg.text.toPlainText().startswith("Third-party software in Print Series Generator"))
+    for title, needle in (("This application", "PolyForm Noncommercial License 1.0.0"),
+                          ("GNU LGPL 3.0", "GNU LESSER GENERAL PUBLIC LICENSE"),
+                          ("GNU GPL 3.0", "GNU GENERAL PUBLIC LICENSE"),
+                          ("Python (PSF)", "PYTHON SOFTWARE FOUNDATION LICENSE")):
+        dlg.chips[title].click()
+        settle()
+        rec.check(f"licenses: {title}", needle in dlg.text.toPlainText(), title)
+    rec.equal("licenses dialog layout", layout_problems(dlg), [])
+    dlg.grab().save(str(shots / "licenses.png"))
+    dlg.close()
+
     # ---------------------------------------------------------------- media
     if args.media:
         make_media(args.media.resolve(), app, window, campaign, settle, shot_name, shots,

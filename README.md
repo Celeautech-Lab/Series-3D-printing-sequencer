@@ -27,22 +27,43 @@ The application prepares text; it does not validate that a generated file is saf
 
 ## Download a release
 
-The repository has a [v1.0.0 release](https://github.com/Celeautech-Lab/Series-3D-printing-sequencer/releases/tag/v1.0.0). Its release notes list these standalone assets:
+Download the archive of your system from the [latest release](https://github.com/Celeautech-Lab/Series-3D-printing-sequencer/releases/latest):
 
-- `PrintSeriesGenerator-Windows.exe` — Windows;
-- `PrintSeriesGenerator-Linux` — Linux;
-- `PrintSeriesGenerator-macOS-AppleSilicon.tar.gz` — macOS Apple Silicon.
+| System | File | Start |
+| --- | --- | --- |
+| Windows 10/11 x64 | `PrintSeriesGenerator-Windows-x64.zip` | extract, then run `PrintSeriesGenerator\PrintSeriesGenerator.exe` |
+| Linux x64 | `PrintSeriesGenerator-Linux-x64.tar.gz` | `tar -xzf PrintSeriesGenerator-Linux-x64.tar.gz && ./PrintSeriesGenerator/PrintSeriesGenerator` |
+| macOS, Apple Silicon | `PrintSeriesGenerator-macOS-AppleSilicon.zip` | extract, then open `PrintSeriesGenerator.app` |
 
-These are compiled binaries, not the Python source tree. Download them from the repository's [Releases page](https://github.com/Celeautech-Lab/Series-3D-printing-sequencer/releases), inspect the release notes and asset name, and follow your organization's software policy before running them. The release page is the authority for currently published assets; the names above are the names attested in `v1.0.0` release notes.
+Keep the extracted folder together: the executable needs the `_internal` folder next to it. The archives also contain `LICENSE.txt` and the `licenses/` folder (third-party notices).
 
-On Linux, the release notes provide:
+None of the binaries are signed by Apple or Microsoft: Windows SmartScreen may warn, and macOS may ask for an approval in **System Settings → Privacy & Security**. The macOS build targets Apple Silicon only. The Windows and Linux builds are produced and started by the automated CI pipeline; check the release notes for what has been tested on real machines.
 
-```bash
-chmod +x PrintSeriesGenerator-Linux
-./PrintSeriesGenerator-Linux
+### Verify your download
+
+Every release has a `SHA256SUMS.txt` and a GitHub build provenance attestation for each file.
+
+Windows (PowerShell, in the download folder):
+
+```powershell
+$file = "PrintSeriesGenerator-Windows-x64.zip"
+$expected = (Select-String -Path SHA256SUMS.txt -SimpleMatch "  $file").Line.Split(" ")[0]
+(Get-FileHash $file -Algorithm SHA256).Hash -eq $expected
 ```
 
-On macOS, extract `PrintSeriesGenerator-macOS-AppleSilicon.tar.gz` and open the application bundle. macOS may require an approval in **System Settings → Privacy & Security**, depending on local security settings. The release notes identify Apple Silicon; they do not establish support for Intel macOS.
+Linux and macOS:
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing    # macOS: shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+```
+
+With the GitHub CLI, the attestation proves that the file was built by this repository's workflow:
+
+```bash
+gh attestation verify PrintSeriesGenerator-Linux-x64.tar.gz --repo Celeautech-Lab/Series-3D-printing-sequencer
+```
+
+Version 1.0.0 shipped single-file executables (`PrintSeriesGenerator-Windows.exe`, `PrintSeriesGenerator-Linux`); they remain on the [v1.0.0 release](https://github.com/Celeautech-Lab/Series-3D-printing-sequencer/releases/tag/v1.0.0).
 
 ## Run from source
 
@@ -363,11 +384,11 @@ python build_exe.py
 
 `build_exe.py` bundles `src/settings.json` (read-only default) and `assets/` (logo, icon) and selects the platform-specific mode:
 
-- Windows: one executable, `dist/PrintSeriesGenerator-Windows.exe`;
-- Linux: one executable, `dist/PrintSeriesGenerator-Linux`;
-- macOS: `PrintSeriesGenerator.app`, archived as `dist/PrintSeriesGenerator-macOS-AppleSilicon.tar.gz`.
+- Windows: `dist/PrintSeriesGenerator-Windows-x64.zip` (folder with `PrintSeriesGenerator.exe` and `_internal/`);
+- Linux: `dist/PrintSeriesGenerator-Linux-x64.tar.gz` (folder with `PrintSeriesGenerator` and `_internal/`);
+- macOS: `dist/PrintSeriesGenerator-macOS-AppleSilicon.zip` (`PrintSeriesGenerator.app`, archived with `ditto`).
 
-`--asset NAME` overrides the output name. Build on the target operating system; this is not a cross-compilation procedure. The script removes previous `build/` and `dist/` directories before building. In CI each binary is started with `--self-test` (window built off screen, then closed) to check that Qt and the assets load. A build completing is not a hardware-safety or cross-platform compatibility test.
+Every build is a folder build (PyInstaller *onedir*), not a single self-extracting file, so the Qt libraries stay separate, replaceable files (see [Third-party licenses](#third-party-licenses)). `--asset NAME` overrides the archive name. Build on the target operating system; this is not a cross-compilation procedure. The script removes previous `build/` and `dist/` directories before building. In CI each archive is extracted and started with `--self-test` (window built off screen, then closed) to check that Qt, the assets and the license files are there; on macOS the bundle signature is verified too. A build completing is not a hardware-safety or cross-platform compatibility test.
 
 ## Test campaign
 
@@ -378,16 +399,46 @@ The same scenarios are checked automatically:
 - `python -m unittest discover -s tests` — loading, validation, compatibility, estimates and command-line exit codes (no display needed);
 - `python tools/ui_campaign.py OUTPUT_DIR [--media media]` — each folder is opened in the real interface off screen; badges, validation report, warnings, print order, table columns, tiles, error dialogs, layout (no overlapping or truncated element), end-to-end generation (resume, split files, traceability header), tagging, planning, production sheet export, undo/redo and the automatic reload are compared with the expectations. It writes a screenshot per scenario and `campaign-report.md`; `--media` renders the images of this README.
 
-CI runs both on every push; the report appears in the run summary and the campaign folder is kept as the `test-campaign-folder` artifact.
+CI runs both on every push; the report appears in the run summary and the campaign folder is kept as the `test-campaign-folder` artifact. A release is published only for a pushed `v*` tag, with `SHA256SUMS.txt`, build provenance attestations and the matching `RELEASE_NOTES_v*.md`.
 
 ## License
 
-This project is distributed under the **[PolyForm Noncommercial License 1.0.0](LICENSE)**. The repository's `LICENSE` file contains the governing terms and the required notice:
+Print Series Generator is **source-available** under the **[PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)** (see [LICENSE](LICENSE)). It is not an open-source license in the OSI sense: commercial use is reserved.
 
-```text
+```
 Required Notice: Copyright (c) 2026 Antoine Navarro EI
 ```
 
-The license permits noncommercial purposes as defined in its text. Commercial use, distribution, resale, or integration into a commercial product or service requires an explicit written agreement from the author. Read the complete [`LICENSE`](LICENSE) before using, modifying, or distributing the project.
+**You can**:
 
-For commercial licensing or partnership inquiries, the license names **Antoine Navarro EI** at [celeautech.contact@gmail.com](mailto:celeautech.contact@gmail.com).
+- use it for yourself: personal use, study, hobby projects and testing;
+- use it in a noncommercial organization (charity, school, public research, government);
+- modify the code and share it for those purposes, as long as the license terms and the `Required Notice` line travel with every copy.
+
+**You cannot, without written agreement**:
+
+- make any commercial use of it;
+- distribute or resell it commercially;
+- integrate it into a commercial product or service.
+
+The license text in [LICENSE](LICENSE) prevails over this summary. The CeleauTech name and logos are the property of their owner and are not covered by the PolyForm license.
+
+**Commercial licensing or partnerships**: Antoine Navarro EI (CeleauTech), [celeautech.contact@gmail.com](mailto:celeautech.contact@gmail.com)
+
+## Third-party licenses
+
+Print Series Generator's own code is under the PolyForm Noncommercial License; the software bundled in the release builds keeps its own license, which only adds notice obligations:
+
+| Component | License | Notes |
+| --- | --- | --- |
+| Qt for Python (PySide6-Essentials, Shiboken6) 6.12.1 | LGPL-3.0-only (also offered under GPL-2.0 / GPL-3.0; the LGPL option is used) | Bundled. |
+| Qt 6.12.1 libraries and plugins (Core, Gui, Widgets…) | LGPL-3.0-only; Qt's own third-party code under permissive licenses ([list](https://doc.qt.io/qt-6/licenses-used-in-qt.html)) | Bundled as separate shared libraries: you can replace them with your own build. Sources: [Qt for Python](https://download.qt.io/official_releases/QtForPython/pyside6/), [Qt 6.12.1](https://download.qt.io/official_releases/qt/6.12/6.12.1/). |
+| Python 3.12 runtime and standard library | PSF-2.0 (+ [included software](https://docs.python.org/3.12/license.html)) | Bundled by PyInstaller. |
+| PyInstaller bootloader | GPL-2.0-or-later with the bootloader exception | The exception allows it in applications under other licenses. |
+| PyInstaller, Pillow | GPL-2.0-or-later with exception, MIT-CMU | Build tools only, not bundled. |
+
+No library bundled in the release builds is under a strong copyleft license applied to the application (GPL / AGPL). The application's source, its build script and the exact dependency versions are public, so it can be rebuilt with a modified Qt. The notices and the full texts of the GNU LGPL 3.0, GNU GPL 3.0 and the PSF license are in [`assets/licenses/`](assets/licenses/), in every release archive (`licenses/` folder), and in the app: **Settings › About › Licenses and third-party notices**.
+
+## Security
+
+The application has no network code: see [SECURITY.md](SECURITY.md) for what it reads and writes and how to report a problem.

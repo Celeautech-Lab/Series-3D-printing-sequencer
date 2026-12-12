@@ -1,6 +1,13 @@
 # Changelog
 
-## 2.1.0 — unreleased
+## 2.1.0 — 2026-12-12
+
+First release since 1.0.0: it includes everything listed under 2.0.0 below.
+
+### Packaging and licenses
+- Folder builds on every system (PyInstaller onedir): `PrintSeriesGenerator-Windows-x64.zip`, `PrintSeriesGenerator-Linux-x64.tar.gz`, `PrintSeriesGenerator-macOS-AppleSilicon.zip`. The Qt libraries are separate, replaceable files (LGPL).
+- Third-party notices and the full texts of the GNU LGPL 3.0, GNU GPL 3.0 and PSF license in `assets/licenses/`, in every archive and in **Settings › About › Licenses and third-party notices**. LICENSE aligned with CeleauCloud; README *License* and *Third-party licenses* sections; `SECURITY.md`.
+- Releases carry `SHA256SUMS.txt`, build provenance attestations and release notes; each archive is extracted and started in CI before publishing (macOS signature verified).
 
 ### Safety checks
 - Forbidden commands inside a body (motors off, heaters off, end macro, pause / filament change, homing) are reported with file and line.
@@ -25,7 +32,7 @@
 ### Tests
 - Test campaign extended to 41 scenarios (body commands, limits, placeholders, untagged files, split and planning) plus undo/redo, production sheet and auto-reload checks in the real interface.
 
-## 2.0.0 — unreleased
+## 2.0.0 — not published separately (included in 2.1.0)
 
 ### Interface
 - New PySide6 (Qt) interface replacing Tkinter, in the CeleauTech design system shared with CeleauCloud: strict black and white, light and dark themes (system, light or dark), navigation rail that collapses to icons on narrow windows, bordered cards, CeleauTech logo.
