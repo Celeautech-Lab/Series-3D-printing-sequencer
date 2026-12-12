@@ -32,7 +32,7 @@ Download the archive of your system from the [latest release](https://github.com
 | System | File | Start |
 | --- | --- | --- |
 | Windows 10/11 x64 | `PrintSeriesGenerator-Windows-x64.zip` | extract, then run `PrintSeriesGenerator\PrintSeriesGenerator.exe` |
-| Linux x64 | `PrintSeriesGenerator-Linux-x64.tar.gz` | `tar -xzf PrintSeriesGenerator-Linux-x64.tar.gz && ./PrintSeriesGenerator/PrintSeriesGenerator` |
+| Linux x64 (built on Ubuntu 24.04; needs glibc 2.39 or newer) | `PrintSeriesGenerator-Linux-x64.tar.gz` | `tar -xzf PrintSeriesGenerator-Linux-x64.tar.gz && ./PrintSeriesGenerator/PrintSeriesGenerator` |
 | macOS, Apple Silicon | `PrintSeriesGenerator-macOS-AppleSilicon.zip` | extract, then open `PrintSeriesGenerator.app` |
 
 Keep the extracted folder together: the executable needs the `_internal` folder next to it. The archives also contain `LICENSE.txt` and the `licenses/` folder (third-party notices).

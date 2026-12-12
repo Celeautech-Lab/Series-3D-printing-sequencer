@@ -18,7 +18,7 @@ The full list is in the [CHANGELOG](https://github.com/Celeautech-Lab/Series-3D-
 | System | File |
 |---|---|
 | Windows 10/11 x64 | `PrintSeriesGenerator-Windows-x64.zip` |
-| Linux x64 | `PrintSeriesGenerator-Linux-x64.tar.gz` |
+| Linux x64 (glibc 2.39 or newer, e.g. Ubuntu 24.04+) | `PrintSeriesGenerator-Linux-x64.tar.gz` |
 | macOS, Apple Silicon | `PrintSeriesGenerator-macOS-AppleSilicon.zip` |
 | Checksums | `SHA256SUMS.txt` |
 
