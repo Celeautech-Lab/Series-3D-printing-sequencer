@@ -168,8 +168,17 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          # Only the release archives, not the test campaign artifacts.
+          pattern: PrintSeriesGenerator-*
           path: dist
           merge-multiple: true
+      - name: Check the archives
+        run: |
+          ls -l dist
+          for f in PrintSeriesGenerator-Windows-x64.zip PrintSeriesGenerator-Linux-x64.tar.gz PrintSeriesGenerator-macOS-AppleSilicon.zip; do
+            test -f "dist/$f" || { echo "::error::missing $f"; exit 1; }
+          done
+          test "$(find dist -mindepth 1 | wc -l)" -eq 3 || { echo "::error::unexpected files in dist"; exit 1; }
       - name: Publish checksums
         run: cd dist && sha256sum * > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt .
       # Checked with `gh attestation verify <file> --repo Celeautech-Lab/Series-3D-printing-sequencer`.
